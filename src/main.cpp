@@ -14,6 +14,7 @@
 // platform includes
 #ifdef __APPLE__
   #include "platform/macos/misc.h"
+  #include "platform/macos/signal_dispatcher.h"
 
   #include <mach-o/dyld.h>
 #endif
@@ -49,6 +50,22 @@
 
 using namespace std::literals;
 
+#ifdef __APPLE__
+macos_signal::dispatcher signal_dispatcher;  ///< Runs signal callbacks on a normal thread.
+
+/**
+ * @brief Register the handler invoked for a POSIX signal.
+ *
+ * @param sig Native signal number being handled.
+ * @param fn Signal handler function to install.
+ */
+template<class FN>
+void on_signal(int sig, FN &&fn) {
+  if (!signal_dispatcher.register_handler(sig, std::forward<FN>(fn))) {
+    BOOST_LOG(error) << "Failed to register the handler for signal "sv << sig;
+  }
+}
+#else
 std::map<int, std::function<void()>> signal_handlers;  ///< Signal handlers.
 
 /**
@@ -72,6 +89,7 @@ void on_signal(int sig, FN &&fn) {
 
   std::signal(sig, on_signal_forwarder);
 }
+#endif
 
 /**
  * @brief Dispatch commands through a common signature, ignoring arguments each command does not need.
@@ -429,6 +447,13 @@ int main(int argc, char *argv[]) {
     display_device_deinit_guard = nullptr;
   });
 
+#ifdef __APPLE__
+  // The callbacks use locals of this function, so end them before those locals are destroyed.
+  auto signal_dispatcher_guard = util::fail_guard([]() {
+    signal_dispatcher.stop();
+  });
+#endif
+
 #ifdef _WIN32
   // Terminate gracefully on Windows when console window is closed
   SetConsoleCtrlHandler(ConsoleCtrlHandler, TRUE);
@@ -520,6 +545,10 @@ int main(int argc, char *argv[]) {
     system_tray::init_tray_threaded();
 #else
     system_tray::init_tray();
+    // A signal that arrived while the tray was starting could not stop it.
+    if (shutdown_event->peek()) {
+      system_tray::end_tray();
+    }
 #endif
   }
 
