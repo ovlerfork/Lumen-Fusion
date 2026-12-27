@@ -256,7 +256,9 @@ TEST_F(ClipboardServiceTest, TransfersLargeContentThroughHttps) {
 
   EXPECT_EQ(https.request("POST", endpoint, large, mime).status, 403) << "no active session";
   const auto channel = connect(https.certificate);
-  EXPECT_EQ(https.request("POST", endpoint, large, mime, "stranger").status, 401);
+  // The server answers and closes before it reads the request, which can interrupt a client that is still sending
+  // a large body.
+  EXPECT_EQ(https.request("POST", endpoint, "a", mime, "stranger").status, 401);
   EXPECT_EQ(https.request("POST", endpoint, large).status, 400);
   EXPECT_EQ(https.request("POST", endpoint, large, {{"X-Clipboard-Mime", "text/html"}}).status, 400);
   EXPECT_EQ(https.request("POST", endpoint, "", mime).status, 400);

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1063,22 +1064,30 @@ TEST_F(NativeInputPacketTest, WorkerRunsDeadlines) {
       if (auto task = task_pool.pop()) {
         (*task)->run();
       } else {
-        std::this_thread::sleep_for(1ms);
+        // A busy machine can stretch a short sleep to many times its length.
+        std::this_thread::yield();
       }
     }
   };
 
   input::reset(stream_, mail_);
   input::terminate_gamepads();
-  input::testing::set_native_input_factory([this]() {
-    return std::make_unique<quartz_input_t>(native_input_options_t {}, std::make_unique<recording_sink_t>(log));
+  // The fingers move at a fixed pace, because their speed decides whether the content coasts. Everything else
+  // happens in real time.
+  const auto finger_time = std::make_shared<std::optional<native_input_t::clock::time_point>>();
+  input::testing::set_native_input_factory([this, finger_time]() {
+    return std::make_unique<quartz_input_t>(native_input_options_t {}, std::make_unique<recording_sink_t>(log), [finger_time]() {
+      return finger_time->value_or(native_input_t::clock::now());
+    });
   });
   stream_ = input::alloc(mail_, "native-input-worker", true);
   log->take();
+  *finger_time = native_input_t::clock::now();
   for (int step = 0; step < 6; ++step) {
     send({"0000000a 0a000000 0037 0037 0000"});
-    std::this_thread::sleep_for(10ms);
+    **finger_time += 10ms;
   }
+  finger_time->reset();
 
   const auto momentum = [&]() {
     return log->events.back().integer(kCGScrollWheelEventMomentumPhase);
