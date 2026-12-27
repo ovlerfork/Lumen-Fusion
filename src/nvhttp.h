@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,6 +25,10 @@
 
 // local includes
 #include "crypto.h"
+
+namespace clipboard {
+  class service_t;
+}  // namespace clipboard
 
 /**
  * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
@@ -93,6 +98,14 @@ namespace nvhttp {
   class SunshineHTTPS: public SimpleWeb::HTTPS {
   public:
     /**
+     * @brief Verified client of one TLS connection.
+     */
+    struct client_t {
+      std::string certificate;  ///< PEM certificate presented during the handshake.
+      std::function<void(long)> set_timeout;  ///< Restarts the connection timeout with a number of seconds.
+    };
+
+    /**
      * @brief Construct an HTTPS connection using Sunshine's TLS context.
      *
      * @param io_context Boost.Asio context used for network operations.
@@ -107,6 +120,8 @@ namespace nvhttp {
       SimpleWeb::error_code ec;
       shutdown(ec);
     }
+
+    std::shared_ptr<client_t> client;  ///< Verified client, set after the handshake.
   };
 
   /**
@@ -405,6 +420,20 @@ namespace nvhttp {
       const std::string &certificate_file,
       const std::string &private_key_file,
       std::shared_ptr<SimpleWeb::ScopeRunner> &handler_scope
+    );
+
+    /**
+     * @brief Create the production HTTPS server with client verification and its clipboard endpoints.
+     *
+     * @param certificate_file Path to the server certificate PEM file.
+     * @param private_key_file Path to the matching private key PEM file.
+     * @param service Clipboard service used by the endpoints. It must outlive the server.
+     * @return HTTPS server that accepts only paired clients.
+     */
+    std::unique_ptr<SimpleWeb::ServerBase<SunshineHTTPS>> make_clipboard_server(
+      const std::string &certificate_file,
+      const std::string &private_key_file,
+      clipboard::service_t *service
     );
 
     /**

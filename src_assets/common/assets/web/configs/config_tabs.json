@@ -36,6 +36,10 @@
       "mouse": "enabled",
       "high_resolution_scrolling": "enabled",
       "native_pen_touch": "enabled",
+      "clipboard_sync": "enabled",
+      "clipboard_direction": "both",
+      "clipboard_files": "disabled",
+      "clipboard_files_limit": 1024,
       "keybindings": "[0x10,0xA0,0x11,0xA2,0x12,0xA4]"
     }
   },

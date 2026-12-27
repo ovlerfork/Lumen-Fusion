@@ -5,6 +5,7 @@
 // local includes
 #include "client_extensions.h"
 
+#include "clipboard/service.h"
 #include "platform/common.h"
 
 namespace client_ext {
@@ -18,7 +19,12 @@ namespace client_ext {
     }
 
     // VoidLink reads 0x04 as clipboard text, so Sunshine's controller model flag must not reach it.
-    return platform_flags & ~static_cast<std::uint32_t>(platf::platform_caps::controller_model);
+    auto flags = platform_flags & ~static_cast<std::uint32_t>(platf::platform_caps::controller_model);
+    if (clipboard::available()) {
+      // The clipboard settings in VoidLink require both flags.
+      flags |= FF_CLIPBOARD_TEXT | FF_CLIPBOARD_IMAGE;
+    }
+    return flags;
   }
 
   std::vector<std::string_view> describe_attributes([[maybe_unused]] std::string_view requested_client_name) {

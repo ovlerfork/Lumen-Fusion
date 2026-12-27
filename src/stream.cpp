@@ -9,8 +9,10 @@
 #include <cstring>
 #include <fstream>
 #include <future>
+#include <limits>
 #include <optional>
 #include <queue>
+#include <span>
 #include <utility>
 
 // lib includes
@@ -24,6 +26,7 @@
 // local includes
 #include "client_extensions.h"
 #include "client_microphone.h"
+#include "clipboard/service.h"
 #include "config.h"
 #include "display_device.h"
 #include "globals.h"
@@ -567,6 +570,10 @@ namespace stream {
 
       platf::feedback_queue_t feedback_queue;  ///< Queue of controller feedback awaiting control-channel delivery.
       safe::mail_raw_t::event_t<video::hdr_info_t> hdr_queue;  ///< Queue of HDR metadata awaiting control-channel delivery.
+
+      bool clipboard_supported;  ///< Whether the clipboard extension was advertised to this client.
+      clipboard::service_t *clipboard_service;  ///< Service that owns the clipboard channel.
+      std::shared_ptr<clipboard::channel_t> clipboard_channel;  ///< Clipboard channel, connected together with the control peer.
     } control;  ///< Runtime state for the encrypted GameStream control channel.
 
     bool mic_enabled;  ///< Whether the client set up a microphone stream.
@@ -584,18 +591,22 @@ namespace stream {
   };
 
   /**
+   * @brief Get the buffer size needed to encrypt a control message.
+   *
+   * @param plaintext_size Size of the message including its header.
+   * @return Buffer size in bytes.
+   */
+  constexpr std::size_t encoded_control_size(std::size_t plaintext_size) {
+    return sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(plaintext_size) + crypto::cipher::tag_size;
+  }
+
+  /**
    * First part of cipher must be struct of type control_encrypted_t
    *
    * returns empty string_view on failure
    * returns string_view pointing to payload data
    */
-  template<std::size_t max_payload_size>
-  static inline std::string_view encode_control(session_t *session, const std::string_view &plaintext, std::array<std::uint8_t, max_payload_size> &tagged_cipher) {
-    static_assert(
-      max_payload_size >= sizeof(control_encrypted_t) + sizeof(crypto::cipher::tag_size),
-      "max_payload_size >= sizeof(control_encrypted_t) + sizeof(crypto::cipher::tag_size)"
-    );
-
+  static inline std::string_view encode_control(session_t *session, const std::string_view &plaintext, std::span<std::uint8_t> tagged_cipher) {
     if (session->config.controlProtocolType != 13) {
       return plaintext;
     }
@@ -621,6 +632,11 @@ namespace stream {
       iv.resize(16);
 
       iv[0] = (std::uint8_t) seq;
+    }
+
+    if (tagged_cipher.size() < encoded_control_size(plaintext.size())) {
+      BOOST_LOG(error) << "Buffer is too small to encrypt control data"sv;
+      return {};
     }
 
     auto packet = (control_encrypted_p) tagged_cipher.data();
@@ -1211,6 +1227,69 @@ namespace stream {
   }
 
   /**
+   * @brief Encode a clipboard frame as a control message.
+   *
+   * @param session Session whose key encrypts the message.
+   * @param frame Encoded clipboard frame.
+   * @param buffer Storage for the encrypted message.
+   * @return Message to send, or an empty view on failure.
+   */
+  static std::string_view encode_clipboard_frame(session_t *session, std::string_view frame, std::vector<std::uint8_t> &buffer) {
+    static_assert(clipboard::MAX_FRAME_SIZE + sizeof(control_header_v2) + crypto::cipher::tag_size + sizeof(control_encrypted_t::seq) <= std::numeric_limits<std::uint16_t>::max());
+
+    control_header_v2 header;
+    header.type = util::endian::little(client_ext::MSG_CLIPBOARD);
+    header.payloadLength = util::endian::little(static_cast<std::uint16_t>(frame.size()));
+
+    std::string plaintext {util::view(header)};
+    plaintext += frame;
+    buffer.resize(encoded_control_size(plaintext.size()));
+    return encode_control(session, plaintext, buffer);
+  }
+
+  /**
+   * @brief Connect a session to the host clipboard if needed and send its waiting clipboard frames.
+   *
+   * @param session Session with a connected control peer.
+   */
+  static void send_clipboard_frames(session_t *session) {
+    if (!session->control.clipboard_supported) {
+      return;
+    }
+    if (!session->control.clipboard_channel) {
+      if (auto service = clipboard::instance()) {
+        session->control.clipboard_service = service;
+        session->control.clipboard_channel = service->attach(session->client_cert);
+      } else {
+        session->control.clipboard_supported = false;
+        return;
+      }
+    }
+
+    std::vector<std::uint8_t> buffer;
+    while (const auto frame = session->control.clipboard_channel->pop()) {
+      const auto payload = encode_clipboard_frame(session, *frame, buffer);
+      if (payload.empty() || session->broadcast_ref->control_server.send(payload, session->control.peer)) {
+        BOOST_LOG(warning) << "Couldn't send clipboard data"sv;
+      }
+    }
+  }
+
+  /**
+   * @brief Pass a clipboard frame from the client to the clipboard service.
+   *
+   * This handler is registered even when the extension is disabled, because unknown messages are written to the log.
+   *
+   * @param session Session that received the frame.
+   * @param payload Untrusted frame.
+   */
+  static void receive_clipboard_frame(session_t *session, std::string_view payload) {
+    if (session->control.clipboard_channel) {
+      session->control.clipboard_service->receive(session->control.clipboard_channel, payload);
+    }
+  }
+
+  /**
    * @brief Run the broadcast control-channel worker thread.
    *
    * @param server RTSP server instance handling the request.
@@ -1288,6 +1367,8 @@ namespace stream {
 
       input::passthrough(session->input, std::move(plaintext), session->mail);
     });
+
+    server->map(client_ext::MSG_CLIPBOARD, receive_clipboard_frame);
 
     server->map(packetTypes[IDX_ENCRYPTED], [server](session_t *session, const std::string_view &payload) {
       BOOST_LOG(verbose) << "type [IDX_ENCRYPTED]"sv;
@@ -1421,6 +1502,8 @@ namespace stream {
 
               send_hdr_mode(session, std::move(hdr_info));
             }
+
+            send_clipboard_frames(session);
           }
 
           ++pos;
@@ -1625,6 +1708,58 @@ namespace stream {
     recvThread(ctx);
     observer.join();
     return matched;
+  }
+
+  /**
+   * @brief Encode a clipboard frame exactly as it is sent to a client.
+   *
+   * @param key Key negotiated for the session.
+   * @param seq Sequence number of the control message.
+   * @param frame Clipboard frame.
+   * @return Encrypted control packet.
+   */
+  std::string test_encode_clipboard(const crypto::aes_t &key, std::uint32_t seq, std::string_view frame) {
+    auto session = std::make_unique<session_t>();
+    session->config.controlProtocolType = 13;
+    session->config.encryptionFlagsEnabled = SS_ENC_CONTROL_V2;
+    session->control.cipher = crypto::cipher::gcm_t {key, false};
+    session->control.seq = seq;
+    std::vector<std::uint8_t> buffer;
+    return std::string {encode_clipboard_frame(session.get(), frame, buffer)};
+  }
+
+  /**
+   * @brief Pass an encrypted control packet through the production control handlers.
+   *
+   * @param key Key negotiated for the session.
+   * @param packet Encrypted control packet from a client.
+   * @param service Clipboard service, or `nullptr` for a session without clipboard synchronization.
+   * @param channel Clipboard channel of the session.
+   * @return True when a handler for clipboard messages is registered.
+   */
+  bool test_receive_clipboard(const crypto::aes_t &key, std::string_view packet, clipboard::service_t *service, const std::shared_ptr<clipboard::channel_t> &channel) {
+    control_server_t server;
+    if (server.bind(net::af_e::IPV4, 0)) {
+      return false;
+    }
+    // Without sessions and applications the thread only registers its handlers
+    std::jthread {controlBroadcastThread, &server}.join();
+
+    auto session = std::make_unique<session_t>();
+    session->config.controlProtocolType = 13;
+    session->config.encryptionFlagsEnabled = SS_ENC_CONTROL_V2;
+    session->control.cipher = crypto::cipher::gcm_t {key, false};
+    session->control.clipboard_service = service;
+    session->control.clipboard_channel = channel;
+
+    ENetPacket enet_packet {};
+    std::string data {packet};
+    enet_packet.data = reinterpret_cast<enet_uint8 *>(data.data());
+    enet_packet.dataLength = data.size();
+    if (const auto message = parse_control_packet(enet_packet)) {
+      server.call(message->first, session.get(), message->second, false);
+    }
+    return server._map_type_cb.contains(client_ext::MSG_CLIPBOARD);
   }
 
   /**
@@ -2399,6 +2534,9 @@ namespace stream {
       session.audioThread.join();
       BOOST_LOG(debug) << "Waiting for control to end..."sv;
       session.controlEnd.view();
+      if (session.control.clipboard_channel) {
+        session.control.clipboard_service->detach(session.control.clipboard_channel);
+      }
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input, session.mail);
@@ -2506,6 +2644,9 @@ namespace stream {
         launch_session.gcm_key,
         false
       };
+
+      // Clipboard content is only exchanged over an encrypted control stream
+      session->control.clipboard_supported = config.controlProtocolType == 13 && client_ext::is_voidlink(launch_session.requested_client_name) && clipboard::available();
 
       session->video.idr_events = mail->event<bool>(mail::idr);
       session->video.invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);

@@ -879,6 +879,16 @@ namespace config {
     true,  // native pen/touch support
   };
 
+  /**
+   * @brief Default clipboard synchronization values used before file and CLI overrides.
+   */
+  clipboard_t clipboard {
+    true,  // synchronize text and images
+    "both",  // direction
+    false,  // transfer files
+    1024,  // files_limit in MiB
+  };
+
   sunshine_t::updates_t::updates_t():
       source(update_defaults::source),
       check_command(update_defaults::check_command) {
@@ -2026,6 +2036,11 @@ namespace config {
 
     bool_f(vars, "high_resolution_scrolling", input.high_resolution_scrolling);
     bool_f(vars, "native_pen_touch", input.native_pen_touch);
+
+    bool_f(vars, "clipboard_sync", clipboard.enabled);
+    string_restricted_f(vars, "clipboard_direction", clipboard.direction, {"both"sv, "to_host"sv, "to_client"sv});
+    bool_f(vars, "clipboard_files", clipboard.files);
+    int_between_f(vars, "clipboard_files_limit", clipboard.files_limit, {1, 65536});
 
     // Both flags can affect which release gets installed. Keep legacy numeric shorthand out of update decisions.
     const auto update_flag = [](std::string &value) {
