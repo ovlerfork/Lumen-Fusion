@@ -10,6 +10,7 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <optional>
 #include <thread>
 
 // lib includes
@@ -127,7 +128,7 @@ namespace {
   };
 
   /**
-   * @brief Output that consumes samples in real time and records them.
+   * @brief Output that records samples and consumes them in real time, or at the pace of the test.
    */
   class fake_output_t: public platf::mic_output_t {
   public:
@@ -136,6 +137,7 @@ namespace {
       std::vector<float> samples;
       bool present = true;
       bool released = false;
+      std::optional<std::size_t> consumed;  ///< Samples consumed so far. Empty to consume in real time.
     };
 
     explicit fake_output_t(std::shared_ptr<record_t> record):
@@ -160,7 +162,8 @@ namespace {
 
     std::size_t buffered() const override {
       const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(client_mic::clock::now() - *_started).count();
-      const auto consumed = static_cast<std::size_t>(elapsed * 48 / 1000);
+      std::lock_guard lock {_record->mutex};
+      const auto consumed = _record->consumed.value_or(static_cast<std::size_t>(elapsed * 48 / 1000));
       return _written > consumed ? _written - consumed : 0;
     }
 
@@ -175,6 +178,45 @@ namespace {
     std::optional<client_mic::clock::time_point> _started;
     std::size_t _written = 0;
   };
+
+  /**
+   * @brief Wait up to five seconds for a condition.
+   */
+  bool wait_for(const auto &condition) {
+    for (const auto end = client_mic::clock::now() + 5s; !condition() && client_mic::clock::now() < end;) {
+      std::this_thread::sleep_for(1ms);
+    }
+    return condition();
+  }
+
+  /**
+   * @brief Let an output at the pace of the test play one frame, and wait until the service has refilled it.
+   *
+   * Playing one frame for each packet sent keeps a busy machine from delaying only one of the two.
+   */
+  bool play_frame(fake_output_t::record_t &record) {
+    std::size_t consumed;
+    {
+      std::lock_guard lock {record.mutex};
+      consumed = *record.consumed += FRAME_SAMPLES;
+    }
+    return wait_for([&]() {
+      std::lock_guard lock {record.mutex};
+      return record.samples.size() > consumed;
+    });
+  }
+
+  /**
+   * @brief Wait until a session has received a number of packets.
+   *
+   * The service holds back the first two packets until a third one confirms the client.
+   */
+  bool wait_for_packets(const client_mic::service_t &service, std::uint32_t id, std::uint64_t sent) {
+    return sent < 3 || wait_for([&]() {
+      const auto stats = service.stats(id);
+      return stats && stats->accepted + stats->late >= sent;
+    });
+  }
 
   udp::endpoint endpoint(const std::string &address, std::uint16_t port) {
     return {boost::asio::ip::make_address(address), port};
@@ -573,6 +615,7 @@ TEST_F(ClientMicSessionTest, AcceptsPlainAudioFromASingleSession) {
  */
 TEST(ClientMicServiceTest, PlaysAudioReceivedOverUdp) {
   auto record = std::make_shared<fake_output_t::record_t>();
+  record->consumed = 0;
   client_mic::service_t service {{endpoint("127.0.0.1", 0), std::make_unique<fake_output_t>(record), 0.5f}};
   ASSERT_FALSE(service.start());
   ASSERT_NE(service.port(), 0);
@@ -586,6 +629,7 @@ TEST(ClientMicServiceTest, PlaysAudioReceivedOverUdp) {
   const auto wrong_key = test_key(1);
   const auto packets = encode_tone(80);
   const auto start = client_mic::clock::now();
+  std::uint64_t sent = 0;
   for (int i = 0; i < 80; ++i) {
     std::this_thread::sleep_until(start + i * 20ms);
     // Deliver 40 before 41 and lose 50
@@ -593,10 +637,13 @@ TEST(ClientMicServiceTest, PlaysAudioReceivedOverUdp) {
                                                 i;
     if (index != 50) {
       client.send_to(boost::asio::buffer(datagram(static_cast<std::uint16_t>(index), static_cast<std::uint32_t>(index * 20), packets[index], &key)), host);
+      ++sent;
     }
     stranger.send_to(boost::asio::buffer(datagram(static_cast<std::uint16_t>(i), static_cast<std::uint32_t>(i * 20), packets[i], &wrong_key)), host);
+
+    ASSERT_TRUE(wait_for_packets(service, 7, sent)) << "packet " << i;
+    ASSERT_TRUE(play_frame(*record)) << "packet " << i;
   }
-  std::this_thread::sleep_for(200ms);
 
   const auto stats = service.stats(7);
   ASSERT_TRUE(stats);
@@ -615,13 +662,17 @@ TEST(ClientMicServiceTest, PlaysAudioReceivedOverUdp) {
   });
   ASSERT_LT(first - samples.begin(), 12 * static_cast<std::ptrdiff_t>(FRAME_SAMPLES)) << "latency";
   ASSERT_GT(samples.end() - first, 70 * static_cast<std::ptrdiff_t>(FRAME_SAMPLES));
-  // The gain halves the amplitude of 0.5
-  EXPECT_NEAR(amplitude_at({first + 5 * FRAME_SAMPLES, 10 * FRAME_SAMPLES}, 440), 0.25, 0.03);
+  // The gain halves the amplitude of 0.5. The service may play up to 1 % faster or slower to hold its latency, so
+  // the phase is only stable for a short time.
+  for (int frame = 5; frame < 15; ++frame) {
+    EXPECT_NEAR(amplitude_at({first + frame * FRAME_SAMPLES, FRAME_SAMPLES}, 440), 0.25, 0.03) << "frame " << frame;
+  }
 }
 
 TEST(ClientMicServiceTest, DiscardsAudioWhileTheDeviceIsMissing) {
   auto record = std::make_shared<fake_output_t::record_t>();
   record->present = false;
+  record->consumed = 0;
   client_mic::service_t service {{endpoint("127.0.0.1", 0), std::make_unique<fake_output_t>(record)}};
   ASSERT_FALSE(service.start());
   service.add_session(session(7, "127.0.0.1"));
@@ -635,17 +686,28 @@ TEST(ClientMicServiceTest, DiscardsAudioWhileTheDeviceIsMissing) {
   for (int i = 0; i < 110; ++i) {
     std::this_thread::sleep_until(start + i * 20ms);
     client.send_to(boost::asio::buffer(datagram(static_cast<std::uint16_t>(i), static_cast<std::uint32_t>(i * 20), packets[i], &key)), host);
-    if (i == 25) {
+    ASSERT_TRUE(wait_for_packets(service, 7, i + 1)) << "packet " << i;
+
+    bool started;
+    {
       std::lock_guard lock {record->mutex};
-      EXPECT_TRUE(record->samples.empty());
-      record->present = true;
+      started = !record->samples.empty();
+      if (i == 25) {
+        EXPECT_FALSE(started);
+        record->present = true;
+      }
+    }
+    if (started) {
+      ASSERT_TRUE(play_frame(*record)) << "packet " << i;
     }
   }
   service.stop();
 
   std::lock_guard lock {record->mutex};
   ASSERT_GT(record->samples.size(), 30 * FRAME_SAMPLES);
-  EXPECT_NEAR(amplitude_at(std::span {record->samples}.subspan(10 * FRAME_SAMPLES, 10 * FRAME_SAMPLES), 440), 0.5, 0.05);
+  for (std::size_t frame = 10; frame < 20; ++frame) {
+    EXPECT_NEAR(amplitude_at(std::span {record->samples}.subspan(frame * FRAME_SAMPLES, FRAME_SAMPLES), 440), 0.5, 0.05) << "frame " << frame;
+  }
 }
 
 TEST(ClientMicServiceTest, ReportsAnOccupiedPort) {
