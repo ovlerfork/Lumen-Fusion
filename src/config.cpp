@@ -781,6 +781,8 @@ namespace config {
     {},  // encoder
     {},  // adapter_name
     {},  // output_name
+    "disabled"s,  // virtual_display
+    "extend"s,  // virtual_display_layout
 
     {
       video_t::dd_t::config_option_e::disabled,  // configuration_option
@@ -1837,6 +1839,8 @@ namespace config {
     string_f(vars, "encoder", video.encoder);
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);
+    string_restricted_f(vars, "virtual_display", video.virtual_display, {"disabled"sv, "enabled"sv});
+    string_restricted_f(vars, "virtual_display_layout", video.virtual_display_layout, {"extend"sv, "mirror"sv, "system"sv, "primary"sv});
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);
     generic_f(vars, "dd_resolution_option", video.dd.resolution_option, dd::resolution_option_from_view);

@@ -6,6 +6,7 @@
 
 // standard includes
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -106,6 +107,50 @@ namespace display_device {
    * @examples_end
    */
   void configure_display(const SingleDisplayConfiguration &config);
+
+  /**
+   * @brief Create the virtual display for a session, or resize the one it already uses (macOS only).
+   *
+   * This works for any session, including while streaming, and does not depend on the
+   * `virtual_display` setting; use @ref create_virtual_display to follow that setting. Capture prefers
+   * the virtual display as soon as it exists.
+   *
+   * A display that already has this mode is reused and keeps its ID. Any other mode replaces the
+   * display, so its ID changes, and a running capture reinitializes on the new display. The encoded
+   * stream size does not change with it.
+   *
+   * The call blocks for a few seconds while the display starts. Do not call it from the capture,
+   * control or audio threads. Calls from different threads are serialized. The display is released
+   * after the last session ends.
+   *
+   * @param width Display width in pixels.
+   * @param height Display height in pixels.
+   * @param fps Refresh rate in Hz.
+   * @param launch_id ID of a launch session that has not started streaming, so the display is also
+   *                  released when that client never connects. Use 0 while streaming.
+   * @return CGDirectDisplayID of the virtual display, or 0 when it is unsupported or creation failed.
+   *         After a failed resize there is no virtual display and capture uses the configured one.
+   *
+   * @examples
+   * const auto display_id { ensure_virtual_display(2388, 1668, 120) };
+   * @examples_end
+   */
+  std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id = 0);
+
+  /**
+   * @brief Create the virtual display for a launching session if the user enabled it (macOS only).
+   *
+   * @param video_config User's video related configuration.
+   * @param session Session information with the client's display mode.
+   */
+  void create_virtual_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session);
+
+  /**
+   * @brief Release the virtual display and restore the local display layout.
+   *
+   * @param launch_id Release only when this launch session created the display, or 0 to always release.
+   */
+  void release_virtual_display(std::uint32_t launch_id = 0);
 
   /**
    * @brief Revert the display configuration and restore the previous state.

@@ -1398,6 +1398,7 @@ namespace nvhttp {
 
       if (revert_display_configuration) {
         display_device::revert_configuration();
+        display_device::release_virtual_display();
       }
     });
 
@@ -1449,6 +1450,8 @@ namespace nvhttp {
 
         return;
       }
+
+      display_device::create_virtual_display(config::video, *launch_session);
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
@@ -1561,6 +1564,8 @@ namespace nvhttp {
 
         return;
       }
+
+      display_device::create_virtual_display(config::video, *launch_session);
     }
 
     auto encryption_mode = net::encryption_mode_for_address(request->remote_endpoint().address());
@@ -1570,6 +1575,7 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_code", 403);
       tree.put("root.<xmlattr>.status_message", "Encryption is mandatory for this host but unsupported by the client");
       tree.put("root.gamesession", 0);
+      display_device::release_virtual_display(launch_session->id);
 
       return;
     }
@@ -1618,6 +1624,7 @@ namespace nvhttp {
 
     // The config needs to be reverted regardless of whether "proc::proc.terminate()" was called or not.
     display_device::revert_configuration();
+    display_device::release_virtual_display();
   }
 
   /**

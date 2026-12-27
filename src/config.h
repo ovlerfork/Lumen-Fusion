@@ -152,6 +152,8 @@ namespace config {
     std::string encoder;  ///< Encoder backend name selected by configuration.
     std::string adapter_name;  ///< Display adapter name selected in configuration.
     std::string output_name;  ///< Display output name selected in configuration.
+    std::string virtual_display;  ///< Whether sessions get their own virtual display: "enabled" or "disabled" (macOS).
+    std::string virtual_display_layout;  ///< Arrangement of the virtual display: "extend", "mirror", "system" or "primary" (macOS).
 
     /**
      * @brief Display-device integration settings.

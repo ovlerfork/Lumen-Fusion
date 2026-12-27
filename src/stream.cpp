@@ -2404,6 +2404,7 @@ namespace stream {
           display_device::revert_configuration();
         }
 
+        display_device::release_virtual_display();
         platf::streaming_will_stop();
       }
 
