@@ -1893,6 +1893,15 @@ namespace stream {
   };
 
   /**
+   * @brief A complete audio parity packet.
+   */
+  struct late_audio_parity_t {
+    udp::endpoint peer;  ///< Client UDP endpoint.
+    boost::asio::ip::address local_address;  ///< Local address.
+    std::string packet;  ///< Headers and parity.
+  };
+
+  /**
    * @brief Take the next packet of a sender queue, but wait no longer than until late packets are due.
    *
    * @param packets Queue of the sender thread.
@@ -2336,13 +2345,41 @@ namespace stream {
     platf::set_thread_name("stream::audioBroadcast");
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
-    while (auto packet = packets->pop()) {
+    loss_recovery::late_packets_t<late_audio_parity_t> late_parity;
+    const auto send_late_parity = [&](late_audio_parity_t &parity) {
+      auto peer_address = parity.peer.address();
+      auto send_info = platf::send_info_t {
+        nullptr,
+        0,
+        parity.packet.data(),
+        parity.packet.size(),
+        (uintptr_t) sock.native_handle(),
+        peer_address,
+        parity.peer.port(),
+        parity.local_address,
+      };
+      platf::send(send_info);
+    };
+
+    while (true) {
+      late_parity.send_due(std::chrono::steady_clock::now(), send_late_parity);
+
+      auto packet = pop_until_due(packets, late_parity);
       if (shutdown_event->peek()) {
         break;
+      }
+      if (!packet) {
+        if (!packets->running()) {
+          break;
+        }
+        continue;
       }
 
       TUPLE_2D_REF(channel_data, packet_data, *packet);
       auto *session = channel_data;
+
+      // The client gives up on an incomplete block once the next one starts
+      late_parity.send_owned(session, send_late_parity);
 
       auto sequenceNumber = session->audio.sequenceNumber;
       auto timestamp = session->audio.timestamp;
@@ -2394,18 +2431,12 @@ namespace stream {
             fec_packet.rtp.sequenceNumber = util::endian::big<std::uint16_t>(sequenceNumber + x + 1);
             fec_packet.fecHeader.fecShardIndex = x;
 
-            auto fec_send_info = platf::send_info_t {
-              (const char *) &fec_packet,
-              sizeof(fec_packet),
-              (const char *) shards_p[RTPA_DATA_SHARDS + x],
-              (size_t) bytes,
-              (uintptr_t) sock.native_handle(),
-              peer_address,
-              session->audio.peer.port(),
-              session->localAddress,
-            };
-            platf::send(fec_send_info);
-            BOOST_LOG(verbose) << "Audio FEC ["sv << (sequenceNumber & ~(RTPA_DATA_SHARDS - 1)) << ' ' << x << "] ::  send..."sv;
+            // A loss that hits the last data packet would take the parity as well if it followed immediately
+            std::string parity_packet {(const char *) &fec_packet, sizeof(fec_packet)};
+            parity_packet.append((const char *) shards_p[RTPA_DATA_SHARDS + x], bytes);
+            const auto due = std::chrono::steady_clock::now() + loss_recovery::audio_parity_delay(session->config.audio.packetDuration, x, RTPA_FEC_SHARDS);
+            late_parity.add(due, session, {session->audio.peer, session->localAddress, std::move(parity_packet)});
+            BOOST_LOG(verbose) << "Audio FEC ["sv << (sequenceNumber & ~(RTPA_DATA_SHARDS - 1)) << ' ' << x << "] ::  queued..."sv;
           }
         }
       } catch (const std::exception &e) {
