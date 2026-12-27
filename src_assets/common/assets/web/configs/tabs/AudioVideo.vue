@@ -7,6 +7,7 @@ import AudioSinkSelector from './audiovideo/AudioSinkSelector.vue'
 import DisplayOutputSelector from './audiovideo/DisplayOutputSelector.vue'
 import DisplayDeviceOptions from "./audiovideo/DisplayDeviceOptions.vue";
 import DisplayModesSettings from "./audiovideo/DisplayModesSettings.vue";
+import VirtualDisplaySettings from './audiovideo/VirtualDisplaySettings.vue'
 import Checkbox from "../../Checkbox.vue";
 
 const props = defineProps({
@@ -127,6 +128,11 @@ onMounted(async () => {
     />
 
     <DisplayOutputSelector
+      :platform="platform"
+      :config="config"
+    />
+
+    <VirtualDisplaySettings
       :platform="platform"
       :config="config"
     />
