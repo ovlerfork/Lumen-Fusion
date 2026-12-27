@@ -19,6 +19,7 @@
 #include <vector>
 
 // lib includes
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -31,6 +32,7 @@
 #include "client_extensions.h"
 #include "clipboard/service.h"
 #include "config.h"
+#include "direct_video.h"
 #include "display_device.h"
 #include "display_selection.h"
 #include "file_handler.h"
@@ -48,6 +50,10 @@
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+
+#ifdef __APPLE__
+  #include "platform/macos/usb_tunnel.h"
+#endif
 
 using namespace std::literals;
 
@@ -641,6 +647,17 @@ namespace nvhttp {
     return launch_session;
   }
 
+  bool claim_direct_video(const SimpleWeb::CaseInsensitiveMultimap &headers, rtsp_stream::launch_session_t &launch_session) {
+    const auto [first, last] = headers.equal_range(std::string {client_ext::DIRECT_VIDEO_TOKEN_HEADER});
+    if (first == last) {
+      return true;
+    }
+    if (std::next(first) == last) {
+      launch_session.video_channel = direct_video::claim(first->second);
+    }
+    return launch_session.video_channel != nullptr;
+  }
+
   /**
    * @brief Write a completed response to the client waiting for PIN approval.
    *
@@ -1043,7 +1060,8 @@ namespace nvhttp {
     BOOST_LOG(debug) << "DESTINATION :: "sv << request->path;
 
     for (auto &[name, val] : request->header) {
-      BOOST_LOG(debug) << name << " -- " << val;
+      const bool secret = boost::iequals(name, client_ext::DIRECT_VIDEO_TOKEN_HEADER);
+      BOOST_LOG(debug) << name << " -- " << (secret ? "[redacted]"s : val);
     }
 
     BOOST_LOG(debug) << " [--] "sv;
@@ -1536,6 +1554,13 @@ namespace nvhttp {
     }
 
     auto launch_session = make_launch_session(host_audio, args, SimpleWeb::Server<SunshineHTTPS>::client_cert(*request));
+    if (!claim_direct_video(request->header, *launch_session)) {
+      tree.put("root.gamesession", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "The direct video token is invalid or expired");
+
+      return;
+    }
     auto desktop_guard = util::fail_guard([&launch_session]() {
       adaptive_display::abort(launch_session->desktop);
     });
@@ -1690,6 +1715,13 @@ namespace nvhttp {
 
     const auto launch_session = make_launch_session(host_audio, args, SimpleWeb::Server<SunshineHTTPS>::client_cert(*request));
     abandoned_launch_id = launch_session->id;
+    if (!claim_direct_video(request->header, *launch_session)) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "The direct video token is invalid or expired");
+
+      return;
+    }
     auto desktop_guard = util::fail_guard([&launch_session]() {
       adaptive_display::abort(launch_session->desktop);
     });
@@ -2129,6 +2161,46 @@ namespace nvhttp {
     });
   }
 
+#ifdef __APPLE__
+  /**
+   * @brief Start streaming over USB when it is enabled.
+   *
+   * @param bind_address Address on which the GameStream servers listen.
+   * @return Running tunnel, or null when it is disabled or cannot work.
+   */
+  std::unique_ptr<usb_tunnel::tunnel_t> start_usb_tunnel(const std::string &bind_address) {
+    if (!config::stream.usb_streaming) {
+      return nullptr;
+    }
+    const auto address = usb_tunnel::loopback_address(bind_address);
+    if (!address) {
+      BOOST_LOG(warning) << "USB streaming is unavailable because bind_address excludes the loopback interface"sv;
+      return nullptr;
+    }
+    try {
+      auto tunnel = std::make_unique<usb_tunnel::tunnel_t>(usb_tunnel::config_t {
+        .host_id = http::unique_id,
+        .host_name = config::nvhttp.sunshine_name,
+        .address = *address,
+        .ports = {
+          net::map_port(PORT_HTTP),
+          net::map_port(PORT_HTTPS),
+          net::map_port(rtsp_stream::RTSP_SETUP_PORT),
+          net::map_port(stream::VIDEO_STREAM_PORT),
+          net::map_port(stream::CONTROL_PORT),
+          net::map_port(stream::AUDIO_STREAM_PORT),
+          net::map_port(stream::MIC_STREAM_PORT),
+        },
+      });
+      BOOST_LOG(info) << "USB streaming is enabled"sv;
+      return tunnel;
+    } catch (const std::invalid_argument &e) {
+      BOOST_LOG(warning) << "USB streaming is unavailable: "sv << e.what();
+      return nullptr;
+    }
+  }
+#endif
+
   void start() {
     platf::set_thread_name("nvhttp");
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -2209,8 +2281,16 @@ namespace nvhttp {
     std::jthread ssl {accept_and_run, &https_server};
     std::jthread tcp {accept_and_run, &http_server};
 
+#ifdef __APPLE__
+    auto usb_tunnel = start_usb_tunnel(net::get_bind_address(address_family));
+#endif
+
     // Wait for any event
     shutdown_event->view();
+
+#ifdef __APPLE__
+    usb_tunnel.reset();
+#endif
 
     https_server.stop();
     http_server.stop();

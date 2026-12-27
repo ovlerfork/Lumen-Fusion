@@ -172,6 +172,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/httpcommon.h"
         "${CMAKE_SOURCE_DIR}/src/client_extensions.cpp"
         "${CMAKE_SOURCE_DIR}/src/client_extensions.h"
+        "${CMAKE_SOURCE_DIR}/src/direct_video.cpp"
+        "${CMAKE_SOURCE_DIR}/src/direct_video.h"
         "${CMAKE_SOURCE_DIR}/src/client_microphone.cpp"
         "${CMAKE_SOURCE_DIR}/src/client_microphone.h"
         "${CMAKE_SOURCE_DIR}/src/clipboard/blob_store.cpp"

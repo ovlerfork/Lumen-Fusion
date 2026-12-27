@@ -28,6 +28,7 @@
 #include "client_microphone.h"
 #include "clipboard/service.h"
 #include "config.h"
+#include "direct_video.h"
 #include "display_device.h"
 #include "display_selection.h"
 #include "globals.h"
@@ -532,6 +533,7 @@ namespace stream {
 
       int lowseq;  ///< Next base sequence number for video RTP packets.
       udp::endpoint peer;  ///< Client UDP endpoint for the video channel.
+      std::shared_ptr<direct_video::channel_t> direct;  ///< Channel used instead of UDP, or null.
 
       std::optional<crypto::cipher::gcm_t> cipher;  ///< Optional AES-GCM cipher for encrypted video packets.
       std::uint64_t gcm_iv_counter;  ///< Counter incorporated into video AES-GCM initialization vectors.
@@ -1888,9 +1890,16 @@ namespace stream {
         break;
       }
 
+      auto *session = packet->channel_data;
+      if (const auto &direct = session->video.direct; direct && !direct->begin_frame(packet->is_idr())) {
+        if (!direct->active()) {
+          session::stop(*session);
+        }
+        continue;
+      }
+
       frame_network_latency_logger.first_point_now();
 
-      auto *session = packet->channel_data;
       auto lowseq = session->video.lowseq;
 
       std::string_view payload {(char *) packet->data(), packet->data_size()};
@@ -2119,8 +2128,19 @@ namespace stream {
               batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
+              if (session->video.direct) {
+                std::string batch;
+                batch.reserve(current_batch_size * (sizeof(std::uint16_t) + shards.prefixsize + shards.blocksize));
+                for (auto y = next_shard_to_send; y <= x; ++y) {
+                  direct_video::append_datagram(batch, {shards.prefix(y), shards.prefixsize}, {shards.data(y), shards.blocksize});
+                }
+                if (session->video.direct->push(std::move(batch)) == direct_video::push_e::overflow) {
+                  BOOST_LOG(debug) << "Direct video cannot keep up, requesting an IDR frame"sv;
+                  session->video.idr_events->raise(true);
+                }
+              }
               // Use a batched send if it's supported on this platform
-              if (!platf::send_batch(batch_info)) {
+              else if (!platf::send_batch(batch_info)) {
                 // Batched send is not available, so send each packet individually
                 BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
                 for (auto y = 0; y < current_batch_size; y++) {
@@ -2468,14 +2488,22 @@ namespace stream {
     while_starting_do_nothing(session->state);
 
     auto ref = broadcast.ref();
-    auto error = recv_ping(session, ref, socket_e::video, session->video.ping_payload, session->video.peer, config::stream.ping_timeout);
-    if (error < 0) {
-      return;
-    }
+    if (session->video.direct) {
+      // Direct video has no ping. The client reports on the channel itself that it is reading.
+      if (!session->video.direct->wait_for_reader(config::stream.ping_timeout)) {
+        BOOST_LOG(error) << "The client did not start reading direct video"sv;
+        return;
+      }
+    } else {
+      auto error = recv_ping(session, ref, socket_e::video, session->video.ping_payload, session->video.peer, config::stream.ping_timeout);
+      if (error < 0) {
+        return;
+      }
 
-    // Enable local prioritization and QoS tagging on video traffic if requested by the client
-    auto address = session->video.peer.address();
-    session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, config::stream.dscp_tagging && session->config.videoQosType != 0);
+      // Enable local prioritization and QoS tagging on video traffic if requested by the client
+      auto address = session->video.peer.address();
+      session->video.qos = platf::enable_socket_qos(ref->video_sock.native_handle(), address, session->video.peer.port(), platf::qos_data_type_e::video, config::stream.dscp_tagging && session->config.videoQosType != 0);
+    }
 
     BOOST_LOG(debug) << "Start capturing Video"sv;
     video::capture(session->mail, session->config.monitor, session);
@@ -2596,6 +2624,9 @@ namespace stream {
         return;
       }
 
+      if (session.video.direct) {
+        session.video.direct->close();
+      }
       session.shutdown_event->raise(true);
     }
 
@@ -2753,6 +2784,7 @@ namespace stream {
       session->video.invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
       session->video.lowseq = 0;
       session->video.ping_payload = launch_session.av_ping_payload;
+      session->video.direct = std::move(launch_session.video_channel);
       if (config.encryptionFlagsEnabled & SS_ENC_VIDEO) {
         BOOST_LOG(info) << "Video encryption enabled"sv;
         session->video.cipher = crypto::cipher::gcm_t {

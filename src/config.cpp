@@ -834,6 +834,7 @@ namespace config {
     ENCRYPTION_MODE_OPPORTUNISTIC,  // wan_encryption_mode
     0,  // packetsize
     true,  // dscp_tagging
+    false,  // usb_streaming
   };
 
   /**
@@ -1972,6 +1973,7 @@ namespace config {
     int_between_f(vars, "wan_encryption_mode", stream.wan_encryption_mode, {0, 2});
     int_between_f(vars, "packetsize", stream.packetsize, {0, PACKETSIZE_MAX});
     bool_f(vars, "dscp_tagging", stream.dscp_tagging);
+    bool_f(vars, "usb_streaming", stream.usb_streaming);
 
     path_f(vars, "file_apps", stream.file_apps);
 #ifndef __ANDROID__

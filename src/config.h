@@ -289,6 +289,8 @@ namespace config {
     int packetsize;  ///< Maximum payload size for network packets.
 
     bool dscp_tagging;  ///< Allow DSCP tagging of audio and video traffic when requested by the client.
+
+    bool usb_streaming;  ///< Offer this host to VoidLink on devices connected by USB. Used on macOS only.
   };
 
   /**

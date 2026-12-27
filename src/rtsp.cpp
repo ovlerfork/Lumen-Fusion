@@ -27,6 +27,7 @@ extern "C" {
 #include "client_extensions.h"
 #include "client_microphone.h"
 #include "config.h"
+#include "direct_video.h"
 #include "display_device.h"
 #include "display_selection.h"
 #include "globals.h"
@@ -1202,6 +1203,9 @@ namespace rtsp_stream {
 
     stream::config_t config;
 
+    const auto direct_video_version = args.find(client_ext::DIRECT_VIDEO_ATTRIBUTE);
+    const bool direct_video_requested = direct_video_version != args.end();
+
     std::int64_t configuredBitrateKbps;
     config.audio.flags[audio::config_t::HOST_AUDIO] = session.host_audio;
     try {
@@ -1225,8 +1229,9 @@ namespace rtsp_stream {
         config.encryptionFlagsEnabled |= SS_ENC_AUDIO;
       }
 
-      // Limit the packetsize to avoid fragmentation with clients that cannot configure this value
-      if (config::stream.packetsize && config::stream.packetsize < config.packetsize) {
+      // Limit the packetsize to avoid fragmentation with clients that cannot configure this value.
+      // Direct video has no datagrams that could be fragmented.
+      if (!direct_video_requested && config::stream.packetsize && config::stream.packetsize < config.packetsize) {
         if (config::stream.packetsize < config::PACKETSIZE_MIN || config::stream.packetsize > config::PACKETSIZE_MAX) {
           BOOST_LOG(warning) << "packetsize range: ["sv << config::PACKETSIZE_MIN << "-"sv << config::PACKETSIZE_MAX
                              << "] invalid value: "sv << config::stream.packetsize;
@@ -1361,6 +1366,15 @@ namespace rtsp_stream {
       return;
     }
 
+    if (direct_video_requested || session.video_channel) {
+      const bool agreed = direct_video_requested && direct_video_version->second == client_ext::DIRECT_VIDEO_VERSION && session.video_channel && session.video_channel->active();
+      if (!agreed || config.packetsize < direct_video::MIN_PACKET_SIZE || config.packetsize > direct_video::MAX_PACKET_SIZE) {
+        BOOST_LOG(warning) << "Rejecting direct video: "sv << (agreed ? "unsupported packet size"sv : "no usable channel for this launch"sv);
+        respond(sock, session, &option, 461, "Unsupported Transport", req->sequenceNumber, {});
+        return;
+      }
+    }
+
     // Check that any required encryption is enabled
     auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
     if (encryption_mode == config::ENCRYPTION_MODE_MANDATORY && (config.encryptionFlagsEnabled & (SS_ENC_VIDEO | SS_ENC_AUDIO)) != (SS_ENC_VIDEO | SS_ENC_AUDIO)) {
@@ -1384,6 +1398,13 @@ namespace rtsp_stream {
       return;
     }
     display_selection::claim(session.id);
+
+    OPTION_ITEM direct_video_option {};
+    if (direct_video_requested) {
+      direct_video_option.option = const_cast<char *>(client_ext::DIRECT_VIDEO_VERSION_HEADER.data());
+      direct_video_option.content = const_cast<char *>(client_ext::DIRECT_VIDEO_VERSION.data());
+      option.next = &direct_video_option;
+    }
 
     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
   }

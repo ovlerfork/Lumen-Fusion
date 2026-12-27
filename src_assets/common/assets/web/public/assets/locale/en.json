@@ -500,6 +500,8 @@
     "update_source_desc": "Choose where you installed Sunshine. Tray and background checks also report newer GitHub releases while you wait for your package.",
     "upnp": "UPnP",
     "upnp_desc": "Automatically configure port forwarding for streaming over the Internet",
+    "usb_streaming": "USB Streaming",
+    "usb_streaming_desc": "Offer this host to the VoidLink app on iPads and iPhones connected by USB cable. Pairing is still required. While enabled, this computer's name is sent to VoidLink on every connected device.",
     "vaapi_blbrc": "Block level based bitrate control (BLBRC)",
     "vaapi_blbrc_desc": "Enable block level rate control, which assigns different bitrate block by block. Can be combined with CBR/VBR-type rate control methods on supported encoders.",
     "vaapi_quality": "VA-API Quality",

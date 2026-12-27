@@ -28,6 +28,7 @@ extern "C" {
 #include <src/client_extensions.h>
 #include <src/client_microphone.h>
 #include <src/config.h>
+#include <src/direct_video.h>
 #include <src/network.h>
 #include <src/rtsp.h>
 #include <src/stream.h>
@@ -374,5 +375,99 @@ TEST(RtspMicrophoneTest, DescribeOffersEncryption) {
       ASSERT_NE(offset, std::string::npos);
       EXPECT_EQ((std::stoul(response.substr(offset + name.size())) & client_ext::SS_ENC_MICROPHONE) != 0, client_mic::enabled());
     }
+  }
+}
+
+/**
+ * @brief Direct video needs matching version, claimed channel and packet size before a stream is created.
+ */
+TEST(RtspAnnounceTest, RejectsDirectVideoWithoutUsableChannel) {
+  using boost::asio::ip::tcp;
+
+  auto &lan_encryption = config::stream.lan_encryption_mode;
+  auto &packetsize = config::stream.packetsize;
+  auto restore = util::fail_guard([old_encryption = lan_encryption, old_packetsize = packetsize] {
+    config::stream.lan_encryption_mode = old_encryption;
+    config::stream.packetsize = old_packetsize;
+  });
+  // Accepted requests reach the encryption gate without starting a stream.
+  lan_encryption = config::ENCRYPTION_MODE_MANDATORY;
+  // The limit for UDP packets does not apply to direct video.
+  packetsize = 500;
+
+  /**
+   * @brief Channel state of one launch.
+   */
+  enum class channel_e {
+    none,  ///< The launch named no channel.
+    open,  ///< The launch claimed a channel.
+    closed,  ///< The claimed channel has closed.
+  };
+
+  /**
+   * @brief One ANNOUNCE request and the expected response.
+   */
+  struct direct_case_t {
+    channel_e channel;  ///< Channel state.
+    std::string attribute;  ///< Requested direct video attribute line.
+    int packet_size;  ///< Requested packet size.
+    int status;  ///< Expected RTSP status code.
+  };
+
+  const std::string version_1 = "a=x-ml-video.usbStreamVersion:1\r\n";
+  const std::array cases {
+    direct_case_t {channel_e::open, version_1, 1392, 403},
+    direct_case_t {channel_e::none, "", 1392, 403},
+    direct_case_t {channel_e::none, version_1, 1392, 461},
+    direct_case_t {channel_e::closed, version_1, 1392, 461},
+    direct_case_t {channel_e::open, "", 1392, 461},
+    direct_case_t {channel_e::open, "a=x-ml-video.usbStreamVersion:2\r\n", 1392, 461},
+    direct_case_t {channel_e::open, version_1, 1008, 461},
+    direct_case_t {channel_e::open, version_1, 65008, 461},
+    direct_case_t {channel_e::open, version_1, -16, 461},
+  };
+
+  for (const auto &test_case : cases) {
+    SCOPED_TRACE(std::format("channel {}, attribute '{}', packet size {}", static_cast<int>(test_case.channel), test_case.attribute, test_case.packet_size));
+    const auto sdp = std::format(
+      "a=x-nv-audio.surround.numChannels:2\r\n"
+      "a=x-nv-audio.surround.channelMask:3\r\n"
+      "a=x-nv-audio.surround.AudioQuality:0\r\n"
+      "a=x-nv-video[0].packetSize:{}\r\n"
+      "a=x-nv-video[0].clientViewportWd:1920\r\n"
+      "a=x-nv-video[0].clientViewportHt:1080\r\n"
+      "a=x-nv-video[0].maxFPS:60\r\n"
+      "a=x-nv-vqos[0].bw.maximumBitrateKbps:3000\r\n"
+      "a=x-nv-video[0].videoEncoderSlicesPerFrame:1\r\n"
+      "a=x-nv-video[0].maxNumReferenceFrames:1\r\n"
+      "a=x-nv-vqos[0].bitStreamFormat:0\r\n{}",
+      test_case.packet_size,
+      test_case.attribute
+    );
+    auto message = std::format("ANNOUNCE rtsp://localhost RTSP/1.0\r\nCSeq: 42\r\nContent-Length: {}\r\n\r\n{}", sdp.size(), sdp);
+    rtsp_stream::msg_t request {new RTSP_MESSAGE {}};
+    ASSERT_EQ(parseRtspMessage(request.get(), message.data(), message.size()), RTSP_ERROR_SUCCESS);
+
+    boost::asio::io_context io;
+    tcp::acceptor acceptor {io, {boost::asio::ip::address_v4::loopback(), 0}};
+    tcp::socket client {io};
+    client.connect(acceptor.local_endpoint());
+    auto server_socket = acceptor.accept();
+    rtsp_stream::launch_session_t session {};
+    const auto offer = direct_video::offer();
+    if (test_case.channel != channel_e::none) {
+      session.video_channel = direct_video::claim(offer.token);
+    }
+    if (test_case.channel == channel_e::closed) {
+      offer.channel->close();
+    }
+    rtsp_stream::cmd_announce(nullptr, server_socket, session, std::move(request));
+    server_socket.shutdown(tcp::socket::shutdown_send);
+
+    std::string response;
+    boost::system::error_code read_error;
+    boost::asio::read(client, boost::asio::dynamic_buffer(response), read_error);
+    ASSERT_EQ(read_error, boost::asio::error::eof);
+    EXPECT_TRUE(response.starts_with(std::format("RTSP/1.0 {} ", test_case.status))) << response;
   }
 }

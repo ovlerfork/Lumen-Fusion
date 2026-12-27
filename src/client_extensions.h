@@ -20,10 +20,13 @@
 namespace client_ext {
   constexpr std::uint32_t FF_CLIPBOARD_TEXT = 0x04;  ///< Clipboard text sync. Same bit as Sunshine's controller model flag.
   constexpr std::uint32_t FF_CLIPBOARD_IMAGE = 0x08;  ///< Clipboard image sync.
-  constexpr std::uint32_t FF_DS5_HAPTICS_PCM = 0x80;  ///< DualSense haptics PCM stream.
 
   constexpr std::uint16_t MSG_CLIPBOARD = 0x5508;  ///< Clipboard frame, both directions.
-  constexpr std::uint16_t MSG_DS5_HAPTICS_PCM = 0x550A;  ///< DualSense haptics PCM, host to client.
+
+  constexpr std::string_view DIRECT_VIDEO_TOKEN_HEADER = "X-SS-USB-Direct-Video";  ///< `/launch` and `/resume` header with the video channel token.
+  constexpr std::string_view DIRECT_VIDEO_ATTRIBUTE = "x-ml-video.usbStreamVersion";  ///< ANNOUNCE attribute that requests direct video.
+  constexpr std::string_view DIRECT_VIDEO_VERSION_HEADER = "X-SS-USB-Video-Version";  ///< ANNOUNCE response header that confirms direct video.
+  constexpr std::string_view DIRECT_VIDEO_VERSION = "1";  ///< Only defined version of direct video.
 
   constexpr std::uint32_t SS_ENC_MICROPHONE = 0x08;  ///< Encryption flag for the client microphone stream.
   constexpr int MAX_BITRATE_KBPS = 800000;  ///< Highest total bitrate accepted from a live bitrate request.

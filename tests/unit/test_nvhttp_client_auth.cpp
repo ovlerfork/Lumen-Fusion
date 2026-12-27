@@ -16,9 +16,39 @@
 
 // local includes
 #include <src/config.h>
+#include <src/direct_video.h>
 #include <src/nvhttp.h>
+#include <src/rtsp.h>
 
 namespace fs = std::filesystem;
+
+/**
+ * @brief A launch request binds the channel it names exactly once, and a bad token fails the request.
+ */
+TEST(DirectVideoClaimTest, BindsNamedChannelToLaunchSession) {
+  const auto claim = [](const SimpleWeb::CaseInsensitiveMultimap &headers) {
+    rtsp_stream::launch_session_t session {};
+    const bool accepted = nvhttp::claim_direct_video(headers, session);
+    return std::pair {accepted, session.video_channel};
+  };
+
+  const auto [without_accepted, without_channel] = claim({{"Host", "127.0.0.1"}});
+  EXPECT_TRUE(without_accepted);
+  EXPECT_FALSE(without_channel);
+
+  const auto offer = direct_video::offer();
+  EXPECT_FALSE(claim({{"X-SS-USB-Direct-Video", "11111111-2222-3333-4444-555555555555"}}).first);
+  EXPECT_FALSE(claim({{"X-SS-USB-Direct-Video", offer.token}, {"X-SS-USB-Direct-Video", offer.token}}).first);
+  {
+    const auto [accepted, channel] = claim({{"x-ss-usb-direct-video", offer.token}});
+    EXPECT_TRUE(accepted);
+    EXPECT_EQ(channel.get(), offer.channel.get());
+    EXPECT_FALSE(claim({{"X-SS-USB-Direct-Video", offer.token}}).first);
+    EXPECT_TRUE(offer.channel->active());
+  }
+  // A launch that never becomes a stream releases the channel.
+  EXPECT_FALSE(offer.channel->active());
+}
 
 static_assert(std::is_same_v<decltype(&nvhttp::pin), bool (*)(std::string_view, const std::string &, std::string)>);
 

@@ -206,5 +206,14 @@ const effectivePort = computed(() => Number(config.value?.port ?? defaultMoonlig
               default="true"
     ></Checkbox>
 
+    <!-- USB Streaming -->
+    <Checkbox v-if="platform === 'macos'"
+              class="mb-3"
+              id="usb_streaming"
+              locale-prefix="config"
+              v-model="config.usb_streaming"
+              default="false"
+    ></Checkbox>
+
   </div>
 </template>

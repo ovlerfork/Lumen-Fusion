@@ -82,6 +82,8 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/macos/scroll_synthesizer.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/scroll_synthesizer.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/signal_dispatcher.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/usb_tunnel.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/usb_tunnel.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display_mirror.h"

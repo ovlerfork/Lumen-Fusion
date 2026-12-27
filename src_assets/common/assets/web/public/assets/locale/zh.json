@@ -500,6 +500,8 @@
     "update_source_desc": "选择您安装的 Sunshine 的位置。当您等待软件包时，托盘和背景检查也报告更新的 GitHub 版本。",
     "upnp": "UPnP",
     "upnp_desc": "为公网串流自动配置端口转发",
+    "usb_streaming": "USB 有线串流",
+    "usb_streaming_desc": "向通过 USB 数据线连接的 iPad 和 iPhone 上的 VoidLink 提供此主机，仍需先完成配对。启用后，本机名称会发送给每台已连接设备上的 VoidLink。",
     "vaapi_blbrc": "块级码率控制 (BLBRC)",
     "vaapi_blbrc_desc": "启用块级码率控制，以逐块分配不同的码率。在支持该功能的编码器上，可以与 CBR/VBR 等类型的码率控制方式结合使用。",
     "vaapi_quality": "VA-API 质量",
