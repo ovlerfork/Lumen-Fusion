@@ -349,7 +349,7 @@
     "mic_volume": "客户端麦克风音量（%）",
     "mic_volume_desc": "应用于客户端麦克风的音量，范围为 0 到 400。",
     "minimum_fps_target": "最低 FPS 目标",
-    "minimum_fps_target_desc": "串流可达到的最低有效 FPS。设为 0 时，按串流 FPS 的大约一半处理。如果串流 24 或 30 fps 的内容，建议设为 20。",
+    "minimum_fps_target_desc": "串流可达到的最低有效 FPS。设为 0 时，按串流 FPS 的大约一半处理；在 macOS 上则按串流 FPS 处理。如果串流 24 或 30 fps 的内容，建议设为 20。",
     "min_log_level": "日志级别",
     "min_log_level_0": "详细（Verbose）",
     "min_log_level_1": "调试（Debug）",

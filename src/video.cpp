@@ -38,6 +38,7 @@ extern "C" {
 #include "sync.h"
 #include "video.h"
 #include "video_capture_groups.h"
+#include "video_repeat_pacer.h"
 
 #ifdef _WIN32
 extern "C" {
@@ -2820,10 +2821,14 @@ namespace video {
       }
     });
 
-    // set max frame time based on client-requested target framerate.
-    double minimum_fps_target = (config::video.minimum_fps_target > 0.0) ? config::video.minimum_fps_target : (config.framerate / 2);
-    std::chrono::duration<double, std::milli> max_frametime {1000.0 / minimum_fps_target};
-    BOOST_LOG(info) << "Minimum FPS target set to ~"sv << minimum_fps_target << "fps ("sv << max_frametime.count() << "ms)"sv;
+    // Repeat unchanged frames based on the client-requested target framerate.
+    const double minimum_fps_target = config::video.minimum_fps_target > 0.0 ? config::video.minimum_fps_target : default_minimum_fps(config.framerate);
+    repeat_pacer_t repeat_pacer {config.framerate, minimum_fps_target, repeat_pacer_t::clock::now()};
+    BOOST_LOG(info) << "Minimum FPS target set to ~"sv << minimum_fps_target << "fps ("sv << 1000.0 / minimum_fps_target << "ms)"sv;
+
+    // Intervals between captured frames with no repeat in between show whether moving content is captured evenly.
+    logging::min_max_avg_periodic_logger<double> captured_interval_logger(debug, "Interval between captured frames", "ms");
+    std::optional<std::chrono::steady_clock::time_point> last_captured;
 
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
@@ -2863,11 +2868,18 @@ namespace video {
       apply_bitrate_request(*session, config, bitrate_events);
 
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
+      bool repeated = true;
 
       // Encode at a minimum FPS to avoid image quality issues with static content
       if (!requested_idr_frame || images->peek()) {
-        if (auto img = images->pop(max_frametime)) {
+        if (auto img = images->pop(repeat_pacer.timeout(repeat_pacer_t::clock::now()))) {
+          repeated = false;
+          repeat_pacer.captured(repeat_pacer_t::clock::now());
           frame_timestamp = img->frame_timestamp;
+          if (last_captured && frame_timestamp) {
+            captured_interval_logger.collect_and_log(std::chrono::duration<double, std::milli>(*frame_timestamp - *last_captured).count());
+          }
+          last_captured = frame_timestamp;
           if (session->convert(*img)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             return;
@@ -2875,6 +2887,11 @@ namespace video {
         } else if (!images->running()) {
           break;
         }
+      }
+
+      if (repeated) {
+        repeat_pacer.repeated(repeat_pacer_t::clock::now());
+        last_captured.reset();
       }
 
       // Break out of the encoding loop if any of the following are true:

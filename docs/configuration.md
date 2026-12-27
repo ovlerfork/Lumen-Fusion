@@ -2446,7 +2446,8 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td rowspan="3">Choices</td>
         <td>0</td>
-        <td>Use half the stream's FPS as the minimum target.</td>
+        <td>Use half the stream's FPS as the minimum target. On macOS, where the screen capture only delivers changed
+            frames, use the stream's FPS to keep the frame times even.</td>
     </tr>
     <tr>
         <td>1-1000</td>
