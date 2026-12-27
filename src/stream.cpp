@@ -34,6 +34,7 @@
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
+#include "loss_recovery.h"
 #include "network.h"
 #include "platform/common.h"
 #include "platform/native_input.h"
@@ -540,6 +541,7 @@ namespace stream {
       std::optional<crypto::cipher::gcm_t> cipher;  ///< Optional AES-GCM cipher for encrypted video packets.
       std::uint64_t gcm_iv_counter;  ///< Counter incorporated into video AES-GCM initialization vectors.
       video::rtp_clock_t rtp_clock;  ///< Presentation clock of the video frames.
+      loss_recovery::monitor_t loss;  ///< Recent packet loss reported by the client.
 
       safe::mail_raw_t::event_t<bool> idr_events;  ///< Event requesting an instantaneous decoder refresh frame.
       safe::mail_raw_t::event_t<int> bitrate_events;  ///< Event carrying a video bitrate requested during the stream.
@@ -921,23 +923,14 @@ namespace stream {
       }
     };
 
-    static fec_t encode(const std::string_view &payload, size_t blocksize, size_t fecpercentage, size_t minparityshards, size_t prefixsize) {
+    static fec_t encode(const std::string_view &payload, size_t blocksize, const loss_recovery::parity_t &parity, size_t prefixsize) {
       auto payload_size = payload.size();
 
       auto pad = payload_size % blocksize != 0;
 
       auto aligned_data_shards = payload_size / blocksize;
       auto data_shards = aligned_data_shards + (pad ? 1 : 0);
-      auto parity_shards = (data_shards * fecpercentage + 99) / 100;
-
-      // increase the FEC percentage for this frame if the parity shard minimum is not met
-      if (parity_shards < minparityshards && fecpercentage != 0) {
-        parity_shards = minparityshards;
-        fecpercentage = (100 * parity_shards) / data_shards;
-
-        BOOST_LOG(verbose) << "Increasing FEC percentage to "sv << fecpercentage << " to meet parity shard minimum"sv << std::endl;
-      }
-
+      auto parity_shards = parity.shards;
       auto nr_shards = data_shards + parity_shards;
 
       // If we need to store a zero-padded data shard, allocate that first to
@@ -974,7 +967,7 @@ namespace stream {
       // Add a payload buffer describing the shard buffer
       payload_buffers.emplace_back(std::begin(shards), shards.size());
 
-      if (fecpercentage != 0) {
+      if (parity_shards != 0) {
         // Point into our allocated buffer for the parity shards
         for (auto x = 0; x < parity_shards; ++x) {
           shards_p[data_shards + x] = (uint8_t *) &shards[(parity_shard_offset + x) * blocksize];
@@ -989,7 +982,7 @@ namespace stream {
       return {
         data_shards,
         nr_shards,
-        fecpercentage,
+        parity.percentage,
         blocksize,
         prefixsize,
         std::move(shards),
@@ -1299,6 +1292,33 @@ namespace stream {
   }
 
   /**
+   * @brief Handle the FEC status of a video frame that lost packets.
+   *
+   * @param session Session that received the message.
+   * @param payload Untrusted message.
+   */
+  static void receive_frame_fec_status(session_t *session, std::string_view payload) {
+    const auto status = loss_recovery::parse_fec_status(payload);
+    if (!status) {
+      BOOST_LOG(debug) << "Ignoring a malformed video FEC status of "sv << payload.size() << " bytes"sv;
+      return;
+    }
+
+    auto outcome = " has a missing block"sv;
+    if (status->outcome() == loss_recovery::outcome_e::recovered) {
+      outcome = " recovered"sv;
+    } else if (status->outcome() == loss_recovery::outcome_e::lost) {
+      outcome = " lost"sv;
+    }
+    BOOST_LOG(debug) << "Video FEC status: frame "sv << status->frame << outcome
+                     << ", data "sv << status->received_data << '/' << status->data_packets
+                     << ", parity "sv << status->received_parity << '/' << status->parity_packets
+                     << ", "sv << status->missing_before_highest << " missing before the last received, block "sv
+                     << status->block + 1 << '/' << static_cast<int>(status->blocks);
+    session->video.loss.report(*status, std::chrono::steady_clock::now());
+  }
+
+  /**
    * @brief Run the broadcast control-channel worker thread.
    *
    * @param server RTSP server instance handling the request.
@@ -1335,6 +1355,7 @@ namespace stream {
     server->map(packetTypes[IDX_REQUEST_IDR_FRAME], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_REQUEST_IDR_FRAME]"sv;
 
+      session->video.loss.idr_requested(std::chrono::steady_clock::now());
       session->video.idr_events->raise(true);
     });
 
@@ -1348,8 +1369,11 @@ namespace stream {
         << "firstFrame [" << firstFrame << ']' << std::endl
         << "lastFrame [" << lastFrame << ']';
 
+      session->video.loss.frames_invalidated(std::chrono::steady_clock::now());
       session->video.invalidate_ref_frames_events->raise(std::make_pair(firstFrame, lastFrame));
     });
+
+    server->map(loss_recovery::MSG_FRAME_FEC_STATUS, receive_frame_fec_status);
 
     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
@@ -1859,6 +1883,77 @@ namespace stream {
 #endif
 
   /**
+   * @brief Parity packets of a video frame whose data was already sent.
+   */
+  struct late_video_parity_t {
+    udp::endpoint peer;  ///< Client UDP endpoint.
+    boost::asio::ip::address local_address;  ///< Local address.
+    std::vector<std::uint8_t> payload;  ///< Data packets, to which the shards refer.
+    fec::fec_t shards;  ///< Encoded block.
+  };
+
+  /**
+   * @brief Take the next packet of a sender queue, but wait no longer than until late packets are due.
+   *
+   * @param packets Queue of the sender thread.
+   * @param late Packets with a deadline.
+   * @return Packet, or empty when the queue was stopped or something is due.
+   */
+  template<class Queue, class T>
+  static auto pop_until_due(Queue &packets, const loss_recovery::late_packets_t<T> &late) {
+    const auto wait = late.wait_time(std::chrono::steady_clock::now());
+    return wait ? packets->pop(*wait) : packets->pop();
+  }
+
+  /**
+   * @brief Send some packets of an encoded video block.
+   *
+   * @param sock Video socket.
+   * @param shards Encoded block.
+   * @param first Index of the first packet.
+   * @param count Number of packets.
+   * @param peer Client UDP endpoint.
+   * @param local_address Local address.
+   */
+  static void send_shards(udp::socket &sock, fec::fec_t &shards, std::size_t first, std::size_t count, const udp::endpoint &peer, boost::asio::ip::address &local_address) {
+    auto peer_address = peer.address();
+    auto batch_info = platf::batched_send_info_t {
+      shards.headers.begin(),
+      shards.prefixsize,
+      shards.payload_buffers,
+      shards.blocksize,
+      first,
+      count,
+      (uintptr_t) sock.native_handle(),
+      peer_address,
+      peer.port(),
+      local_address,
+    };
+
+    // Use a batched send if it's supported on this platform
+    if (platf::send_batch(batch_info)) {
+      return;
+    }
+
+    // Batched send is not available, so send each packet individually
+    BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
+    for (auto x = first; x < first + count; ++x) {
+      auto send_info = platf::send_info_t {
+        shards.prefix(x),
+        shards.prefixsize,
+        shards.data(x),
+        shards.blocksize,
+        (uintptr_t) sock.native_handle(),
+        peer_address,
+        peer.port(),
+        local_address,
+      };
+
+      platf::send(send_info);
+    }
+  }
+
+  /**
    * @brief Run the broadcast video sender thread.
    *
    * @param sock Socket used to read or write the protocol message.
@@ -1889,12 +1984,36 @@ namespace stream {
 
     auto ratecontrol_next_frame_start = std::chrono::steady_clock::now();
 
-    while (auto packet = packets->pop()) {
+    loss_recovery::late_packets_t<late_video_parity_t> late_parity;
+    const auto send_late_parity = [&](late_video_parity_t &parity) {
+      const auto count = parity.shards.size() - parity.shards.data_shards;
+      send_shards(sock, parity.shards, parity.shards.data_shards, count, parity.peer, parity.local_address);
+
+      // Keep the send rate below the limit when the next frame follows immediately
+      const auto packets_in_1ms = std::giga::num * 80 / 100 / 1000 / parity.shards.blocksize / 8;
+      ratecontrol_next_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now()) +
+                                     std::chrono::duration_cast<std::chrono::nanoseconds>(1ms) * count / packets_in_1ms;
+    };
+
+    while (true) {
+      late_parity.send_due(std::chrono::steady_clock::now(), send_late_parity);
+
+      auto packet = pop_until_due(packets, late_parity);
       if (shutdown_event->peek()) {
         break;
       }
+      if (!packet) {
+        if (!packets->running()) {
+          break;
+        }
+        continue;
+      }
 
       auto *session = packet->channel_data;
+
+      // The client gives up on a frame once the next one starts
+      late_parity.send_owned(session, send_late_parity);
+
       if (const auto &direct = session->video.direct; direct && !direct->begin_frame(packet->is_idr())) {
         if (!direct->active()) {
           session::stop(*session);
@@ -2027,6 +2146,13 @@ namespace stream {
         size_t ratecontrol_frame_packets_sent = 0;
         size_t ratecontrol_group_packets_sent = 0;
 
+        // While packets are being lost, small blocks get more parity, and it follows after a gap.
+        // Nothing gets lost on a direct connection.
+        const bool loss_active = !session->video.direct && session->video.loss.active(std::chrono::steady_clock::now());
+        const auto requested_parity = (size_t) std::max(session->config.minRequiredFecPackets, 0);
+        size_t extra_parity = 0;
+        bool parity_is_late = false;
+
         auto blockIndex = 0;
         std::for_each(fec_blocks_begin, fec_blocks_end, [&](std::string_view &current_payload) {
           auto payload_packets = (current_payload.size() + (blocksize - 1)) / blocksize;
@@ -2052,22 +2178,18 @@ namespace stream {
 
           frame_fec_latency_logger.first_point_now();
           // If video encryption is enabled, we allocate space for the encryption header before each shard
-          auto shards = fec::encode(current_payload, blocksize, fecPercentage, session->config.minRequiredFecPackets, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
+          auto parity = loss_recovery::plan_parity(payload_packets, fecPercentage, requested_parity);
+          if (loss_active) {
+            const auto usual_shards = parity.shards;
+            parity = loss_recovery::plan_parity(payload_packets, fecPercentage, loss_recovery::loss_min_parity(payload_packets, requested_parity));
+            extra_parity += parity.shards - usual_shards;
+          }
+          auto shards = fec::encode(current_payload, blocksize, parity, session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
           frame_fec_latency_logger.second_point_now_and_log();
 
-          auto peer_address = session->video.peer.address();
-          auto batch_info = platf::batched_send_info_t {
-            shards.headers.begin(),
-            shards.prefixsize,
-            shards.payload_buffers,
-            shards.blocksize,
-            0,
-            0,
-            (uintptr_t) sock.native_handle(),
-            peer_address,
-            session->video.peer.port(),
-            session->localAddress,
-          };
+          // The client needs a complete block before it accepts the next one, so only the last parity can wait
+          parity_is_late = loss_active && blockIndex + 1 == fec_blocks_needed && shards.size() > shards.data_shards;
+          const auto shards_to_send = parity_is_late ? shards.data_shards : shards.size();
 
           size_t next_shard_to_send = 0;
 
@@ -2108,7 +2230,7 @@ namespace stream {
               session->video.cipher->encrypt(std::string_view {(char *) inspect, (size_t) blocksize}, prefix->tag.data(), (uint8_t *) inspect, &iv);
             }
 
-            if (x - next_shard_to_send + 1 >= send_batch_size || x + 1 == shards.size()) {
+            if (x < shards_to_send && (x - next_shard_to_send + 1 >= send_batch_size || x + 1 == shards_to_send)) {
               // Do pacing within the frame.
               // Also trigger pacing before the first send_batch() of the frame
               // to account for the last send_batch() of the previous frame.
@@ -2126,8 +2248,6 @@ namespace stream {
               }
 
               size_t current_batch_size = x - next_shard_to_send + 1;
-              batch_info.block_offset = next_shard_to_send;
-              batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
               if (session->video.direct) {
@@ -2140,25 +2260,8 @@ namespace stream {
                   BOOST_LOG(debug) << "Direct video cannot keep up, requesting an IDR frame"sv;
                   session->video.idr_events->raise(true);
                 }
-              }
-              // Use a batched send if it's supported on this platform
-              else if (!platf::send_batch(batch_info)) {
-                // Batched send is not available, so send each packet individually
-                BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
-                for (auto y = 0; y < current_batch_size; y++) {
-                  auto send_info = platf::send_info_t {
-                    shards.prefix(next_shard_to_send + y),
-                    shards.prefixsize,
-                    shards.data(next_shard_to_send + y),
-                    shards.blocksize,
-                    (uintptr_t) sock.native_handle(),
-                    peer_address,
-                    session->video.peer.port(),
-                    session->localAddress,
-                  };
-
-                  platf::send(send_info);
-                }
+              } else {
+                send_shards(sock, shards, next_shard_to_send, current_batch_size, session->video.peer, session->localAddress);
               }
               frame_send_batch_latency_logger.second_point_now_and_log();
 
@@ -2183,9 +2286,18 @@ namespace stream {
 
           ++blockIndex;
           lowseq += shards.size();
+
+          if (parity_is_late) {
+            const auto due = std::chrono::steady_clock::now() + loss_recovery::video_parity_delay(session->config.monitor.framerate);
+            late_parity.add(due, session, {session->video.peer, session->localAddress, std::move(payload_new), std::move(shards)});
+          }
         });
 
         session->video.lowseq = lowseq;
+
+        if (const auto summary = session->video.loss.frame_sent(parity_is_late, extra_parity, std::chrono::steady_clock::now())) {
+          BOOST_LOG(debug) << "Video loss in the last 20 seconds: "sv << summary->to_string();
+        }
       } catch (const std::exception &e) {
         BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
         std::this_thread::sleep_for(100ms);
@@ -2304,6 +2416,94 @@ namespace stream {
 
     shutdown_event->raise(true);
   }
+
+#ifdef SUNSHINE_TESTS
+  /**
+   * @brief Pass media of two sessions through the production sender threads to one loopback socket.
+   *
+   * @param fec_status FEC status message that both sessions receive first, or empty for none.
+   * @param frames Session index, frame number and size of the video frames.
+   * @param audio Session index of each audio packet.
+   * @param expected Number of UDP packets to wait for.
+   * @return UDP packets of the video thread and then of the audio thread, in the order they arrived.
+   */
+  std::array<std::vector<std::string>, 2> test_send_media(std::string_view fec_status, const std::vector<std::tuple<int, int, std::size_t>> &frames, const std::vector<int> &audio, const std::array<std::size_t, 2> &expected) {
+    asio::io_context io;
+    const auto loopback = asio::ip::address_v4::loopback();
+    udp::socket sender {io, udp::endpoint {loopback, 0}};
+    std::array receivers {udp::socket {io, udp::endpoint {loopback, 0}}, udp::socket {io, udp::endpoint {loopback, 0}}};
+
+    control_server_t server;
+    if (server.bind(net::af_e::IPV4, 0)) {
+      return {};
+    }
+    // Without sessions and applications the thread only registers its handlers
+    std::jthread {controlBroadcastThread, &server}.join();
+
+    constexpr std::size_t shard_size = 2048;
+    std::array<std::unique_ptr<session_t>, 2> sessions;
+    for (auto &session : sessions) {
+      session = std::make_unique<session_t>();
+      session->config.packetsize = 1024;
+      session->config.minRequiredFecPackets = 2;
+      session->config.monitor.framerate = 60;
+      session->config.audio.packetDuration = 5;
+      session->localAddress = loopback;
+      session->video.peer = receivers[0].local_endpoint();
+      session->video.lowseq = 0;
+      session->audio.peer = receivers[1].local_endpoint();
+      session->audio.sequenceNumber = 0;
+      session->audio.timestamp = 0;
+      session->audio.shards = util::buffer_t<char> {RTPA_TOTAL_SHARDS * shard_size};
+      session->audio.shards_p = util::buffer_t<uint8_t *> {RTPA_TOTAL_SHARDS};
+      for (std::size_t x = 0; x < RTPA_TOTAL_SHARDS; ++x) {
+        session->audio.shards_p[x] = (uint8_t *) &session->audio.shards[x * shard_size];
+      }
+      session->audio.fec_packet = {};
+      session->audio.fec_packet.rtp.packetType = 127;
+      if (!fec_status.empty()) {
+        server.call(loss_recovery::MSG_FRAME_FEC_STATUS, session.get(), fec_status, false);
+      }
+    }
+
+    auto video_packets = mail::man->queue<video::packet_t>(mail::video_packets);
+    auto audio_packets = mail::man->queue<audio::packet_t>(mail::audio_packets, audio::max_queued_packets);
+    for (const auto &[session, index, size] : frames) {
+      auto packet = std::make_unique<video::packet_raw_generic>(std::vector<std::uint8_t>(size, (std::uint8_t) index), index, false);
+      packet->channel_data = sessions[session].get();
+      video_packets->raise(std::move(packet));
+    }
+    for (std::size_t x = 0; x < audio.size(); ++x) {
+      audio::buffer_t payload {100};
+      std::fill_n(std::begin(payload), 100, (std::uint8_t) x);
+      audio_packets->raise(sessions[audio[x]].get(), std::move(payload));
+    }
+
+    auto shutdown = mail::man->event<bool>(mail::broadcast_shutdown);
+    shutdown->reset();
+    std::array<std::vector<std::string>, 2> received;
+    {
+      std::jthread video_thread {videoBroadcastThread, std::ref(sender)};
+      std::jthread audio_thread {audioBroadcastThread, std::ref(sender)};
+      const auto deadline = std::chrono::steady_clock::now() + 5s;
+      while ((received[0].size() < expected[0] || received[1].size() < expected[1]) && std::chrono::steady_clock::now() < deadline) {
+        for (std::size_t channel = 0; channel < receivers.size(); ++channel) {
+          while (receivers[channel].available() > 0) {
+            std::string packet(shard_size, '\0');
+            packet.resize(receivers[channel].receive(asio::buffer(packet)));
+            received[channel].emplace_back(std::move(packet));
+          }
+        }
+        std::this_thread::sleep_for(1ms);
+      }
+      shutdown->raise(true);
+      video_packets->stop();
+      audio_packets->stop();
+    }
+    shutdown->reset();
+    return received;
+  }
+#endif
 
   /**
    * @brief Bind the GameStream UDP and control sockets used for a streaming session.

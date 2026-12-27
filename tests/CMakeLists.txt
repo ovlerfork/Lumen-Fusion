@@ -335,6 +335,9 @@ if (WIN32)
     endif()
 endif ()
 
-# Exercise the same negotiation implementation used by the client transport.
+# Exercise the same negotiation and packet queue implementations used by the client transport.
 target_sources(${PROJECT_NAME} PRIVATE
+        "${CMAKE_SOURCE_DIR}/tests/moonlight_client_queues.c"
         "${moonlight-common-c_SOURCE_DIR}/src/VideoFormats.c")
+set_source_files_properties("${CMAKE_SOURCE_DIR}/tests/moonlight_client_queues.c" PROPERTIES
+        INCLUDE_DIRECTORIES "${moonlight-common-c_SOURCE_DIR}/src")
