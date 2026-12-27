@@ -326,6 +326,13 @@ namespace config {
 
     bool high_resolution_scrolling;  ///< Enable high-resolution mouse-wheel events.
     bool native_pen_touch;  ///< Enable native pen and touch injection.
+
+    bool trackpad_gestures;  ///< Offer pinch, rotate and phased scrolling to VoidLink on macOS.
+    bool trackpad_momentum;  ///< Let trackpad scrolls coast after a flick on macOS.
+    int trackpad_scroll_scale;  ///< Trackpad scroll distance on macOS, in percent of the finger movement.
+    bool touch_to_mouse;  ///< Map native touch contacts to mouse and gesture events on macOS.
+    std::string pencil_double_tap;  ///< Action for an Apple Pencil double tap on macOS.
+    std::string pencil_squeeze;  ///< Action held during an Apple Pencil squeeze on macOS.
   };
 
   namespace flag {

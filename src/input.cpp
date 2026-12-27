@@ -16,6 +16,7 @@ extern "C" {
 #include <cstddef>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -30,10 +31,12 @@ extern "C" {
 
 // local includes
 #include "config.h"
+#include "extended_input_packets.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
 #include "platform/common.h"
+#include "platform/native_input.h"
 #include "platform/virtualhid_input.h"
 #include "thread_pool.h"
 #include "utility.h"
@@ -55,6 +58,8 @@ namespace input {
   constexpr auto VKEY_CONTROL = 0x11;  ///< Windows virtual-key code for control.
   constexpr auto VKEY_LCONTROL = 0xA2;  ///< Windows virtual-key code for lcontrol.
   constexpr auto VKEY_RCONTROL = 0xA3;  ///< Windows virtual-key code for rcontrol.
+  constexpr auto VKEY_LWIN = 0x5B;  ///< Windows virtual-key code for lwin.
+  constexpr auto VKEY_RWIN = 0x5C;  ///< Windows virtual-key code for rwin.
   constexpr auto VKEY_MENU = 0x12;  ///< Windows virtual-key code for menu.
   constexpr auto VKEY_LMENU = 0xA4;  ///< Windows virtual-key code for lmenu.
   constexpr auto VKEY_RMENU = 0xA5;  ///< Windows virtual-key code for rmenu.
@@ -148,7 +153,7 @@ namespace input {
    * @param f Little-endian network float bytes.
    * @return Floating-point value decoded for the host CPU.
    */
-  float from_netfloat(netfloat f) {
+  float from_netfloat(const netfloat f) {
     return boost::endian::endian_load<float, sizeof(float), boost::endian::order::little>(f);
   }
 
@@ -157,10 +162,11 @@ namespace input {
    * @param f Little-endian network float bytes.
    * @param min The minimum value for clamping.
    * @param max The maximum value for clamping.
-   * @return Decoded floating-point value clamped between min and max.
+   * @return Decoded floating-point value clamped between min and max, or min for NaN.
    */
-  float from_clamped_netfloat(netfloat f, float min, float max) {
-    return std::clamp(from_netfloat(f), min, max);
+  float from_clamped_netfloat(const netfloat f, float min, float max) {
+    const auto value = from_netfloat(f);
+    return std::isnan(value) ? min : std::clamp(value, min, max);
   }
 
   static task_pool_util::TaskPool::task_id_t key_press_repeat_id {};
@@ -227,7 +233,33 @@ namespace input {
     static std::function<void(std::shared_ptr<input_t>)> sink;
     return sink;
   }
+
+  /**
+   * @brief Return the optional factory for native input in tests.
+   *
+   * @return Mutable factory, empty when streams use the shared virtual devices only.
+   */
+  std::function<std::unique_ptr<platf::native_input_t>()> &native_input_factory() {
+    static std::function<std::unique_ptr<platf::native_input_t>()> factory;
+    return factory;
+  }
 #endif
+
+  /**
+   * @brief Create the native input of a new stream.
+   *
+   * @return Native input, or null when the platform uses the shared virtual devices only.
+   */
+  std::unique_ptr<platf::native_input_t> create_native_input() {
+#ifdef SUNSHINE_TESTS
+    // Production events would reach the machine running the tests.
+    const auto &factory = native_input_factory();
+    return factory ? factory() : nullptr;
+#else
+    return platf::create_native_input();
+#endif
+  }
+
   static std::bitset<platf::MAX_GAMEPADS> gamepadMask {};
 
   /**
@@ -333,6 +365,10 @@ namespace input {
 
     std::vector<gamepad_t> gamepads {MAX_GAMEPADS};  ///< Virtual gamepad slots tracked for the stream.
     std::unique_ptr<platf::client_input_t> client_context {platf::allocate_client_input_context(platf_input)};  ///< Client context.
+    std::unique_ptr<platf::native_input_t> native_input {create_native_input()};  ///< Input the virtual devices cannot express, null when unsupported.
+    bool trackpad_scrolling = false;  ///< Whether scroll packets come from a simulated Mac trackpad.
+    thread_pool_util::ThreadPool::task_id_t native_input_task {};  ///< Pending native input deadline.
+    std::chrono::steady_clock::time_point native_input_deadline;  ///< Time of the pending native input deadline.
 
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;  ///< Touch port event.
     platf::feedback_queue_t feedback_queue;  ///< Queue used to deliver controller feedback to the platform backend.
@@ -662,6 +698,42 @@ namespace input {
   }
 
   /**
+   * @brief Prints a pen packet with barrel roll.
+   * @param packet The pen packet.
+   */
+  void print(const ext::pen_barrel_roll_packet_t *packet) {
+    auto pen = packet->pen;
+    print(&pen);
+    BOOST_LOG(debug) << "barrelRoll ["sv << (uint32_t) util::endian::little(packet->barrel_roll) << ']';
+  }
+
+  /**
+   * @brief Prints a trackpad gesture packet.
+   * @param packet The trackpad gesture packet.
+   */
+  void print(const ext::trackpad_gesture_packet_t *packet) {
+    BOOST_LOG(debug)
+      << "--begin trackpad gesture packet--"sv << std::endl
+      << "magic ["sv << util::hex(util::endian::little(packet->header.magic)).to_string_view() << ']' << std::endl
+      << "phase ["sv << (uint32_t) packet->phase << ']' << std::endl
+      << "amount ["sv << from_netfloat(packet->amount) << ']' << std::endl
+      << "--end trackpad gesture packet--"sv;
+  }
+
+  /**
+   * @brief Prints an Apple Pencil gesture packet.
+   * @param packet The Apple Pencil gesture packet.
+   */
+  void print(const ext::pencil_gesture_packet_t *packet) {
+    BOOST_LOG(debug)
+      << "--begin pencil gesture packet--"sv << std::endl
+      << "event ["sv << (uint32_t) packet->event << ']' << std::endl
+      << "x ["sv << from_netfloat(packet->x) << ']' << std::endl
+      << "y ["sv << from_netfloat(packet->y) << ']' << std::endl
+      << "--end pencil gesture packet--"sv;
+  }
+
+  /**
    * @brief Prints a controller arrival packet.
    * @param packet The controller arrival packet.
    */
@@ -760,6 +832,16 @@ namespace input {
       case SS_PEN_MAGIC:
         print((PSS_PEN_PACKET) payload);
         break;
+      case ext::PEN_BARREL_ROLL_MAGIC:
+        print((const ext::pen_barrel_roll_packet_t *) payload);
+        break;
+      case ext::MAGNIFY_MAGIC:
+      case ext::ROTATE_MAGIC:
+        print((const ext::trackpad_gesture_packet_t *) payload);
+        break;
+      case ext::PENCIL_GESTURE_MAGIC:
+        print((const ext::pencil_gesture_packet_t *) payload);
+        break;
       case SS_CONTROLLER_ARRIVAL_MAGIC:
         print((PSS_CONTROLLER_ARRIVAL_PACKET) payload);
         break;
@@ -834,6 +916,93 @@ namespace input {
   }
 
   /**
+   * @brief Apply configured keybinding remaps to a platform keycode.
+   *
+   * @param keycode Platform keycode being translated or emitted.
+   * @return Remapped keycode when configured, otherwise the original keycode.
+   */
+  short map_keycode(short keycode) {
+    if (auto it = config::input.keybindings.find(keycode); it != std::end(config::input.keybindings)) {
+      return it->second;
+    }
+
+    return keycode;
+  }
+
+  /**
+   * @brief Schedule the next deadline of native input, such as the next event of a coasting scroll.
+   *
+   * @param input Input context whose native input was just used.
+   */
+  void schedule_native_input(const std::shared_ptr<input_t> &input) {
+    const auto deadline = input->native_input->deadline();
+    if (!deadline || (input->native_input_task && input->native_input_deadline <= *deadline)) {
+      // An early or outdated task finds nothing to do and schedules the next one.
+      return;
+    }
+
+    task_pool.cancel(input->native_input_task);
+    input->native_input_deadline = *deadline;
+    const auto delay = std::max(*deadline - std::chrono::steady_clock::now(), std::chrono::steady_clock::duration::zero());
+    auto task = [weak_input = std::weak_ptr {input}]() {
+      if (const auto owner = weak_input.lock()) {
+        owner->native_input_task = nullptr;
+        owner->native_input->tick();
+        schedule_native_input(owner);
+      }
+    };
+    input->native_input_task = task_pool.pushDelayed(std::move(task), delay).task_id;
+  }
+
+  /**
+   * @brief Use native input with the client's current modifier keys.
+   *
+   * @tparam Function Callable that takes the native input.
+   * @param input Input context with native input.
+   * @param function Work to do.
+   * @return Result of the callable.
+   */
+  template<typename Function>
+  auto with_native_input(const std::shared_ptr<input_t> &input, Function &&function) {
+    std::uint8_t modifiers = 0;
+    for (const auto &[key, state] : key_press) {
+      if (state.owner.lock() != input) {
+        continue;
+      }
+      switch (map_keycode(static_cast<short>(vk_from_kpid(key)))) {
+        case VKEY_SHIFT:
+        case VKEY_LSHIFT:
+        case VKEY_RSHIFT:
+          modifiers |= platf::held_modifier::shift;
+          break;
+        case VKEY_CONTROL:
+        case VKEY_LCONTROL:
+        case VKEY_RCONTROL:
+          modifiers |= platf::held_modifier::control;
+          break;
+        case VKEY_MENU:
+        case VKEY_LMENU:
+        case VKEY_RMENU:
+          modifiers |= platf::held_modifier::alt;
+          break;
+        case VKEY_LWIN:
+        case VKEY_RWIN:
+          modifiers |= platf::held_modifier::meta;
+          break;
+        default:
+          break;
+      }
+    }
+    input->native_input->set_modifiers(modifiers);
+
+    // Deadlines depend on what the callable does.
+    auto schedule = util::fail_guard([&input]() {
+      schedule_native_input(input);
+    });
+    return std::forward<Function>(function)(*input->native_input);
+  }
+
+  /**
    * @brief Forward a client input packet directly to the platform backend.
    *
    * @param input Platform input backend that receives the event.
@@ -844,6 +1013,9 @@ namespace input {
       return;
     }
 
+    if (input->native_input && (packet->deltaX != 0 || packet->deltaY != 0)) {
+      input->native_input->mouse_activity();
+    }
     input->delay_left_button_release = false;
     refresh_touch_port(input);
     if (input->touch_port) {
@@ -1016,6 +1188,13 @@ namespace input {
 
     auto release = util::endian::little(packet->header.magic) == MOUSE_BUTTON_UP_EVENT_MAGIC_GEN5;
     auto button = util::endian::big(packet->button);
+    if (input->native_input && !release) {
+      input->native_input->mouse_activity();
+      if (button == BUTTON_LEFT && input->native_input->holds_left_button()) {
+        // A pen or touch contact already holds the button and releases it when it is lifted.
+        return;
+      }
+    }
     if (button > 0 && button < mouse_press.size() && !update_press_owner(mouse_press[button], input, release)) {
       return;
     }
@@ -1053,20 +1232,6 @@ namespace input {
     }
 
     platf::button_mouse(platf_input, button, release);
-  }
-
-  /**
-   * @brief Apply configured keybinding remaps to a platform keycode.
-   *
-   * @param keycode Platform keycode being translated or emitted.
-   * @return Remapped keycode when configured, otherwise the original keycode.
-   */
-  short map_keycode(short keycode) {
-    if (auto it = config::input.keybindings.find(keycode); it != std::end(config::input.keybindings)) {
-      return it->second;
-    }
-
-    return keycode;
   }
 
   /**
@@ -1367,6 +1532,15 @@ namespace input {
       return;
     }
 
+    if (input->native_input && input->trackpad_scrolling && config::input.high_resolution_scrolling) {
+      const auto handled = with_native_input(input, [distance = util::endian::big(packet->scrollAmt1)](auto &native_input) {
+        return native_input.scroll(distance, 0);
+      });
+      if (handled) {
+        return;
+      }
+    }
+
     if (config::input.high_resolution_scrolling) {
       platf::scroll(platf_input, util::endian::big(packet->scrollAmt1));
     } else {
@@ -1390,6 +1564,15 @@ namespace input {
       return;
     }
 
+    if (input->native_input && input->trackpad_scrolling && config::input.high_resolution_scrolling) {
+      const auto handled = with_native_input(input, [distance = util::endian::big(packet->scrollAmount)](auto &native_input) {
+        return native_input.scroll(0, distance);
+      });
+      if (handled) {
+        return;
+      }
+    }
+
     if (config::input.high_resolution_scrolling) {
       platf::hscroll(platf_input, util::endian::big(packet->scrollAmount));
     } else {
@@ -1406,14 +1589,19 @@ namespace input {
   /**
    * @brief Forward a client input packet directly to the platform backend.
    *
+   * @param input Input context.
    * @param packet Protocol packet being processed.
    */
-  void passthrough(const NV_UNICODE_PACKET *packet) {
+  void passthrough(const std::shared_ptr<input_t> &input, const NV_UNICODE_PACKET *packet) {
     if (!config::input.keyboard) {
       return;
     }
 
     int size = util::endian::big(packet->header.size) - sizeof(packet->header.magic);
+    if (input->native_input) {
+      input->native_input->text({packet->text, static_cast<std::size_t>(size)});
+      return;
+    }
     platf::unicode(platf_input, packet->text, size);
   }
 
@@ -1561,6 +1749,41 @@ namespace input {
   }
 
   /**
+   * @brief Release the client's left mouse button before a pen or touch contact presses it.
+   *
+   * @param input The input context pointer.
+   */
+  void release_left_button(const std::shared_ptr<input_t> &input) {
+    const bool release_pending = task_pool.cancel(input->mouse_left_button_timeout);
+    input->mouse_left_button_timeout = nullptr;
+    const bool held = mouse_press[BUTTON_LEFT].lock() == input;
+    if (held) {
+      mouse_press[BUTTON_LEFT].reset();
+    }
+    if (held || (release_pending && mouse_press[BUTTON_LEFT].expired())) {
+      platf::button_mouse(platf_input, BUTTON_LEFT, true);
+    }
+  }
+
+  /**
+   * @brief Give a touch or pen event with a malformed position a position that native input can recognize.
+   *
+   * @tparam Packet Pointer type for a Moonlight touch or pen packet.
+   * @param packet Received packet.
+   * @param x Horizontal position to correct.
+   * @param y Vertical position to correct.
+   * @return False when the event is useless without a position. Releases never are.
+   */
+  template<typename Packet>
+  bool check_native_position(Packet packet, float &x, float &y) {
+    if (std::isfinite(from_netfloat(packet->x)) && std::isfinite(from_netfloat(packet->y))) {
+      return true;
+    }
+    x = y = std::numeric_limits<float>::quiet_NaN();
+    return packet->eventType != LI_TOUCH_EVENT_HOVER && packet->eventType != LI_TOUCH_EVENT_DOWN && packet->eventType != LI_TOUCH_EVENT_MOVE;
+  }
+
+  /**
    * @brief Called to pass a touch message to the platform backend.
    * @param input The input context pointer.
    * @param packet The touch packet.
@@ -1582,6 +1805,18 @@ namespace input {
       pointer_data->contact_area.second,
     };
 
+    if (input->native_input) {
+      if (check_native_position(packet, touch.x, touch.y)) {
+        if (touch.eventType == LI_TOUCH_EVENT_DOWN) {
+          release_left_button(input);
+        }
+        with_native_input(input, [&](auto &native_input) {
+          native_input.touch(pointer_data->touch_port, touch);
+        });
+      }
+      return;
+    }
+
     platf::touch_update(input->client_context.get(), pointer_data->touch_port, touch);
   }
 
@@ -1589,8 +1824,9 @@ namespace input {
    * @brief Called to pass a pen message to the platform backend.
    * @param input The input context pointer.
    * @param packet The pen packet.
+   * @param barrel_roll Barrel roll in degrees, or ext::BARREL_ROLL_UNKNOWN.
    */
-  void passthrough(std::shared_ptr<input_t> &input, PSS_PEN_PACKET packet) {
+  void passthrough(std::shared_ptr<input_t> &input, PSS_PEN_PACKET packet, std::uint16_t barrel_roll = ext::BARREL_ROLL_UNKNOWN) {
     const auto pointer_data = prepare_absolute_pointer_data(input, packet);
     if (!pointer_data) {
       return;
@@ -1607,9 +1843,101 @@ namespace input {
       from_clamped_netfloat(packet->pressureOrDistance, 0.0f, 1.0f),
       pointer_data->contact_area.first,
       pointer_data->contact_area.second,
+      barrel_roll < 360 ? barrel_roll : ext::BARREL_ROLL_UNKNOWN,
     };
 
+    if (input->native_input) {
+      if (check_native_position(packet, pen.x, pen.y)) {
+        if (pen.eventType == LI_TOUCH_EVENT_DOWN) {
+          release_left_button(input);
+        }
+        with_native_input(input, [&](auto &native_input) {
+          native_input.pen(pointer_data->touch_port, pen);
+        });
+      }
+      return;
+    }
+
     platf::pen_update(input->client_context.get(), pointer_data->touch_port, pen);
+  }
+
+  /**
+   * @brief Called to pass a pen message with barrel roll to the platform backend.
+   * @param input The input context pointer.
+   * @param packet The pen packet.
+   */
+  void passthrough(std::shared_ptr<input_t> &input, const ext::pen_barrel_roll_packet_t *packet) {
+    auto pen = packet->pen;
+    passthrough(input, &pen, util::endian::little(packet->barrel_roll));
+  }
+
+  /**
+   * @brief Called to pass a trackpad pinch or rotation to native input.
+   * @param input The input context pointer.
+   * @param packet The gesture packet.
+   */
+  void passthrough(std::shared_ptr<input_t> &input, const ext::trackpad_gesture_packet_t *packet) {
+    if (!config::input.mouse || !input->native_input) {
+      return;
+    }
+
+    const auto phase = static_cast<platf::gesture_phase_e>(packet->phase);
+    switch (phase) {
+      using enum platf::gesture_phase_e;
+      case begin:
+      case change:
+      case end:
+      case cancel:
+        break;
+      default:
+        return;
+    }
+    const auto gesture = util::endian::little(packet->header.magic) == ext::MAGNIFY_MAGIC ? platf::trackpad_gesture_e::magnify : platf::trackpad_gesture_e::rotate;
+    with_native_input(input, [&](auto &native_input) {
+      native_input.gesture(gesture, phase, from_netfloat(packet->amount));
+    });
+  }
+
+  /**
+   * @brief Called to pass an Apple Pencil double tap or squeeze to native input.
+   * @param input The input context pointer.
+   * @param packet The gesture packet.
+   */
+  void passthrough(std::shared_ptr<input_t> &input, const ext::pencil_gesture_packet_t *packet) {
+    if (!input->native_input) {
+      return;
+    }
+
+    const auto event = static_cast<platf::pencil_event_e>(packet->event);
+    switch (event) {
+      using enum platf::pencil_event_e;
+      case double_tap:
+      case squeeze_begin:
+      case squeeze_change:
+      case squeeze_end:
+      case squeeze_cancel:
+        break;
+      default:
+        return;
+    }
+
+    constexpr auto unknown = std::numeric_limits<float>::quiet_NaN();
+    platf::touch_port_t port {};
+    std::pair position {unknown, unknown};
+    const auto x = from_netfloat(packet->x);
+    const auto y = from_netfloat(packet->y);
+    // The client sends the exact center when it does not know where the Pencil is.
+    if (std::isfinite(x) && std::isfinite(y) && !(x == 0.5F && y == 0.5F)) {
+      if (auto coords = client_to_touchport(input, {std::clamp(x, 0.0F, 1.0F) * 65535.F, std::clamp(y, 0.0F, 1.0F) * 65535.F}, {65535.F, 65535.F})) {
+        if (const auto monitor = monitor_touch_port(input->touch_port, *coords)) {
+          port = *monitor;
+          position = *coords;
+        }
+      }
+    }
+    with_native_input(input, [&](auto &native_input) {
+      native_input.pencil_gesture(port, event, position.first, position.second);
+    });
   }
 
   /**
@@ -1877,6 +2205,13 @@ namespace input {
         return validate_fixed_input_packet<SS_TOUCH_PACKET>(packet, declared_size);
       case SS_PEN_MAGIC:
         return validate_fixed_input_packet<SS_PEN_PACKET>(packet, declared_size);
+      case ext::PEN_BARREL_ROLL_MAGIC:
+        return validate_fixed_input_packet<ext::pen_barrel_roll_packet_t>(packet, declared_size);
+      case ext::MAGNIFY_MAGIC:
+      case ext::ROTATE_MAGIC:
+        return validate_fixed_input_packet<ext::trackpad_gesture_packet_t>(packet, declared_size);
+      case ext::PENCIL_GESTURE_MAGIC:
+        return validate_fixed_input_packet<ext::pencil_gesture_packet_t>(packet, declared_size);
       case SS_CONTROLLER_ARRIVAL_MAGIC:
         return validate_fixed_input_packet<SS_CONTROLLER_ARRIVAL_PACKET>(packet, declared_size);
       case SS_CONTROLLER_TOUCH_MAGIC:
@@ -2076,6 +2411,43 @@ namespace input {
   }
 
   /**
+   * @brief Batch two pen messages with barrel roll.
+   * @param dest The original packet to batch into.
+   * @param src A later packet to attempt to batch.
+   * @return The status of the batching operation.
+   */
+  batch_result_e batch(ext::pen_barrel_roll_packet_t *dest, const ext::pen_barrel_roll_packet_t *src) {
+    auto pen = src->pen;
+    const auto result = batch(&dest->pen, &pen);
+    if (result == batch_result_e::batched) {
+      dest->barrel_roll = src->barrel_roll;
+    }
+    return result;
+  }
+
+  /**
+   * @brief Batch two trackpad gesture messages.
+   * @param dest The original packet to batch into.
+   * @param src A later packet to attempt to batch.
+   * @return The status of the batching operation.
+   */
+  batch_result_e batch(ext::trackpad_gesture_packet_t *dest, const ext::trackpad_gesture_packet_t *src) {
+    using enum batch_result_e;
+    constexpr auto change = static_cast<std::uint8_t>(platf::gesture_phase_e::change);
+    const auto first = from_netfloat(dest->amount);
+    const auto second = from_netfloat(src->amount);
+    if (dest->phase != change || src->phase != change || !std::isfinite(first) || !std::isfinite(second)) {
+      return terminate_batch;
+    }
+
+    // Zoom fractions apply on top of each other, angles add up.
+    const bool magnify = util::endian::little(dest->header.magic) == ext::MAGNIFY_MAGIC;
+    const auto amount = magnify ? (1 + first) * (1 + second) - 1 : first + second;
+    boost::endian::endian_store<float, sizeof(float), boost::endian::order::little>(dest->amount, amount);
+    return batched;
+  }
+
+  /**
    * @brief Batch two controller touch messages.
    * @param dest The original packet to batch into.
    * @param src A later packet to attempt to batch.
@@ -2166,6 +2538,11 @@ namespace input {
         return batch((PSS_TOUCH_PACKET) dest, (PSS_TOUCH_PACKET) src);
       case SS_PEN_MAGIC:
         return batch((PSS_PEN_PACKET) dest, (PSS_PEN_PACKET) src);
+      case ext::PEN_BARREL_ROLL_MAGIC:
+        return batch((ext::pen_barrel_roll_packet_t *) dest, (const ext::pen_barrel_roll_packet_t *) src);
+      case ext::MAGNIFY_MAGIC:
+      case ext::ROTATE_MAGIC:
+        return batch((ext::trackpad_gesture_packet_t *) dest, (const ext::trackpad_gesture_packet_t *) src);
       case SS_CONTROLLER_TOUCH_MAGIC:
         return batch((PSS_CONTROLLER_TOUCH_PACKET) dest, (PSS_CONTROLLER_TOUCH_PACKET) src);
       case SS_CONTROLLER_MOTION_MAGIC:
@@ -2276,7 +2653,7 @@ namespace input {
         passthrough(input, (PNV_KEYBOARD_PACKET) payload);
         break;
       case UTF8_TEXT_EVENT_MAGIC:
-        passthrough(static_cast<const NV_UNICODE_PACKET *>(static_cast<const void *>(payload)));
+        passthrough(input, static_cast<const NV_UNICODE_PACKET *>(static_cast<const void *>(payload)));
         break;
       case MULTI_CONTROLLER_MAGIC_GEN5:
         passthrough(input, (PNV_MULTI_CONTROLLER_PACKET) payload);
@@ -2286,6 +2663,16 @@ namespace input {
         break;
       case SS_PEN_MAGIC:
         passthrough(input, (PSS_PEN_PACKET) payload);
+        break;
+      case ext::PEN_BARREL_ROLL_MAGIC:
+        passthrough(input, (const ext::pen_barrel_roll_packet_t *) payload);
+        break;
+      case ext::MAGNIFY_MAGIC:
+      case ext::ROTATE_MAGIC:
+        passthrough(input, (const ext::trackpad_gesture_packet_t *) payload);
+        break;
+      case ext::PENCIL_GESTURE_MAGIC:
+        passthrough(input, (const ext::pencil_gesture_packet_t *) payload);
         break;
       case SS_CONTROLLER_ARRIVAL_MAGIC:
         passthrough(input, (PSS_CONTROLLER_ARRIVAL_PACKET) payload);
@@ -2432,6 +2819,11 @@ namespace input {
     input->control_keys = {};
     input->alt_keys = {};
 
+    if (input->native_input) {
+      task_pool.cancel(input->native_input_task);
+      input->native_input_task = nullptr;
+      input->native_input->cancel();
+    }
     platf::virtualhid::get_client_context(input->client_context.get()).cancel_pointers(input->touch_port);
     reset_gamepads(input);
 
@@ -2570,7 +2962,7 @@ namespace input {
   /**
    * @brief Allocate and initialize platform input state for a stream.
    */
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, std::string session_id) {
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, std::string session_id, bool trackpad_scrolling) {
     std::shared_ptr<input_t> input;
     bool resumed = false;
     {
@@ -2591,10 +2983,11 @@ namespace input {
       // The previous transport can time out after the replacement has already started typing.
       const bool replacing = switch_input_connection(*input, mail);
       ++input->active_connections;
-      dispatch_input_task([input, mail = std::move(mail), resumed, replacing]() {
+      dispatch_input_task([input, mail = std::move(mail), resumed, replacing, trackpad_scrolling]() {
         if (replacing) {
           reset_input_state(input);
         }
+        input->trackpad_scrolling = trackpad_scrolling;
         if (platf_input) {
           platf::virtualhid::get_input_context(platf_input).start_stream();
         }
@@ -2622,6 +3015,10 @@ namespace input {
       terminate_gamepads();
       platf_input = std::move(input);
       gamepadMask.reset();
+    }
+
+    void set_native_input_factory(std::function<std::unique_ptr<platf::native_input_t>()> factory) {
+      native_input_factory() = std::move(factory);
     }
 
     platf::client_input_t *client_context(const std::shared_ptr<input_t> &input) {

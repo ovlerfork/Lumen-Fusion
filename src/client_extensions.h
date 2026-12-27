@@ -9,6 +9,9 @@
 #include <string_view>
 #include <vector>
 
+// local includes
+#include "platform/native_input.h"
+
 /**
  * @brief Protocol extensions understood by VoidLink and Foundation Sunshine compatible clients.
  */
@@ -35,15 +38,24 @@ namespace client_ext {
    *
    * @param platform_flags Flags reported by the platform input backend.
    * @param requested_client_name Value of the `clientname` launch argument.
+   * @param native_input Extended input packets the host handles.
    * @return Flags whose meaning matches what this client expects.
    */
-  std::uint32_t feature_flags(std::uint32_t platform_flags, std::string_view requested_client_name);
+  std::uint32_t feature_flags(
+    std::uint32_t platform_flags,
+    std::string_view requested_client_name,
+    const platf::native_input_support_t &native_input = {}
+  );
 
   /**
    * @brief List extra SDP attribute lines for the RTSP DESCRIBE response.
    *
    * @param requested_client_name Value of the `clientname` launch argument.
+   * @param native_input Extended input packets the host handles.
    * @return Attribute lines without a line terminator.
    */
-  std::vector<std::string_view> describe_attributes(std::string_view requested_client_name);
+  std::vector<std::string_view> describe_attributes(
+    std::string_view requested_client_name,
+    const platf::native_input_support_t &native_input = {}
+  );
 }  // namespace client_ext

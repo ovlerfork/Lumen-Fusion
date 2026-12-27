@@ -348,6 +348,58 @@ watch(
               v-model="config.native_pen_touch"
               default="true"
     ></Checkbox>
+
+    <!-- Pen, touch and trackpad input built from macOS events -->
+    <template v-if="platform === 'macos' && config.mouse === 'enabled'">
+      <template v-if="config.native_pen_touch === 'enabled'">
+        <Checkbox class="mb-3"
+                  id="touch_to_mouse"
+                  locale-prefix="config"
+                  v-model="config.touch_to_mouse"
+                  default="true"
+        ></Checkbox>
+      </template>
+
+      <div class="mb-3">
+        <label for="pencil_double_tap" class="form-label">{{ $t('config.pencil_double_tap') }}</label>
+        <input type="text" class="form-control" id="pencil_double_tap" placeholder="cmd+z"
+               v-model="config.pencil_double_tap" />
+        <div class="form-text">{{ $t('config.pencil_double_tap_desc') }}</div>
+      </div>
+
+      <div class="mb-3">
+        <label for="pencil_squeeze" class="form-label">{{ $t('config.pencil_squeeze') }}</label>
+        <input type="text" class="form-control" id="pencil_squeeze" placeholder="right_click"
+               v-model="config.pencil_squeeze" />
+        <div class="form-text">{{ $t('config.pencil_squeeze_desc') }}</div>
+      </div>
+
+      <Checkbox class="mb-3"
+                id="trackpad_gestures"
+                locale-prefix="config"
+                v-model="config.trackpad_gestures"
+                default="true"
+      ></Checkbox>
+
+      <template v-if="config.trackpad_gestures === 'enabled'">
+        <Checkbox class="mb-3"
+                  id="trackpad_momentum"
+                  locale-prefix="config"
+                  v-model="config.trackpad_momentum"
+                  default="true"
+        ></Checkbox>
+
+        <div class="mb-3">
+          <label for="trackpad_scroll_scale" class="form-label">{{ $t('config.trackpad_scroll_scale') }}</label>
+          <div class="input-group">
+            <input type="number" class="form-control" id="trackpad_scroll_scale" placeholder="100" min="10" max="500"
+                   v-model="config.trackpad_scroll_scale" />
+            <span class="input-group-text">%</span>
+          </div>
+          <div class="form-text">{{ $t('config.trackpad_scroll_scale_desc') }}</div>
+        </div>
+      </template>
+    </template>
   </div>
 </template>
 

@@ -1034,6 +1034,167 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### touch_to_mouse
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Map touches from VoidLink's native touch mode to the mouse, because macOS has no touch input. One finger
+            clicks and drags, a long press or a two-finger tap right-clicks, and two fingers scroll or zoom.
+            <br>
+            When disabled, native touches are ignored. Requires [native_pen_touch](#native_pen_touch).
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            touch_to_mouse = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### pencil_double_tap
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Action for an Apple Pencil double tap in VoidLink. Use `none`, `eraser` to switch between pen and eraser,
+            `left_click`, `right_click`, `middle_click`, or keys joined with `+`.
+            <br>
+            Keys are `cmd`, `ctrl`, `alt`, `shift`, `space`, `tab`, `enter`, `esc`, `backspace`, `forward_delete`,
+            `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`, and the letters, digits
+            and symbols of a US keyboard.
+            <br>
+            VoidLink sends the gesture only while its own Pencil shortcut is turned off.
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            cmd+z
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            pencil_double_tap = eraser
+            @endcode</td>
+    </tr>
+</table>
+
+### pencil_squeeze
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Action held while the Apple Pencil is squeezed in VoidLink. Accepts the values of
+            [pencil_double_tap](#pencil_double_tap). `eraser` turns the pen into an eraser until the squeeze ends.
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            right_click
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            pencil_squeeze = space
+            @endcode</td>
+    </tr>
+</table>
+
+### trackpad_gestures
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Let VoidLink act as a Mac trackpad with pinch to zoom, rotation and smooth scrolling. Scrolling also
+            requires [high_resolution_scrolling](#high_resolution_scrolling).
+            <br>
+            macOS has no public interface for injecting pinch and rotation, so a system update can break them.
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            trackpad_gestures = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### trackpad_momentum
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Keep scrolling after a flick, like a Mac trackpad. Requires [trackpad_gestures](#trackpad_gestures).
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            trackpad_momentum = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### trackpad_scroll_scale
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Scroll distance in percent of the finger movement, from 10 to 500. At 100, content moves as many points as
+            the finger does on the iPad screen.
+            <br>
+            VoidLink sends smaller distances for a trackpad connected to the iPad. Around 230 suits that case.
+            @note{Applies to macOS only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            100
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            trackpad_scroll_scale = 150
+            @endcode</td>
+    </tr>
+</table>
+
 ### keybindings
 
 <table>

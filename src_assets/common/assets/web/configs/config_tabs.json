@@ -36,6 +36,12 @@
       "mouse": "enabled",
       "high_resolution_scrolling": "enabled",
       "native_pen_touch": "enabled",
+      "touch_to_mouse": "enabled",
+      "pencil_double_tap": "cmd+z",
+      "pencil_squeeze": "right_click",
+      "trackpad_gestures": "enabled",
+      "trackpad_momentum": "enabled",
+      "trackpad_scroll_scale": 100,
       "keybindings": "[0x10,0xA0,0x11,0xA2,0x12,0xA4]"
     }
   },

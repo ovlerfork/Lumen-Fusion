@@ -15,6 +15,7 @@
 
 // local includes
 #include "platform/common.h"
+#include "platform/native_input.h"
 #include "thread_safe.h"
 
 namespace input {
@@ -85,9 +86,10 @@ namespace input {
    *
    * @param mail Mailbox used to exchange messages with worker threads.
    * @param session_id Stable paired-client identity shared by launch and resume connections.
+   * @param trackpad_scrolling Whether scroll packets of this connection come from a simulated Mac trackpad.
    * @return Shared input state bound to the stream mailbox.
    */
-  std::shared_ptr<input_t> alloc(safe::mail_t mail, std::string session_id);
+  std::shared_ptr<input_t> alloc(safe::mail_t mail, std::string session_id, bool trackpad_scrolling = false);
 
 #ifdef SUNSHINE_TESTS
   namespace testing {
@@ -97,6 +99,15 @@ namespace input {
      * @param input Test-owned platform input backend.
      */
     void set_platform_input(platf::input_t input);
+
+    /**
+     * @brief Install the native input used by streams that are allocated afterwards.
+     *
+     * Unit tests get no native input by default, because production events reach the machine running the tests.
+     *
+     * @param factory Creates a recording fake, or empty to use the shared virtual devices only.
+     */
+    void set_native_input_factory(std::function<std::unique_ptr<platf::native_input_t>()> factory);
 
     /**
      * @brief Access a retained stream's platform client devices in a unit test.
