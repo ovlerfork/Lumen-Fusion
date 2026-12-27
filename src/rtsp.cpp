@@ -23,6 +23,7 @@ extern "C" {
 #include <boost/bind.hpp>
 
 // local includes
+#include "client_extensions.h"
 #include "config.h"
 #include "globals.h"
 #include "input.h"
@@ -894,7 +895,10 @@ namespace rtsp_stream {
     std::stringstream ss;
 
     // Tell the client about our supported features
-    ss << "a=x-ss-general.featureFlags:" << (platf::get_capabilities() | platf::platform_caps::controller_model) << std::endl;
+    ss << "a=x-ss-general.featureFlags:" << client_ext::feature_flags(platf::get_capabilities(), session.requested_client_name) << std::endl;
+    for (const auto &attribute : client_ext::describe_attributes(session.requested_client_name)) {
+      ss << attribute << std::endl;
+    }
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
