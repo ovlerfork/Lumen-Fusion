@@ -151,6 +151,28 @@ TEST_F(AVAudioTest, UndeterminedMicrophonePermissionRequestsAccess) {
 }
 
 /**
+ * @brief The system audio tap leaves out this process, which plays the client's microphone.
+ */
+TEST(MacosAudioTapTest, ExcludesOwnProcess) {
+  @autoreleasepool {
+    NSArray<NSNumber *> *processes = platf::system_tap_excluded_processes();
+    ASSERT_EQ(processes.count, 1U);
+
+    const AudioObjectPropertyAddress address {kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    pid_t pid = 0;
+    UInt32 size = sizeof(pid);
+    ASSERT_EQ(AudioObjectGetPropertyData(processes[0].unsignedIntValue, &address, 0, nullptr, &size, &pid), noErr);
+    EXPECT_EQ(pid, getpid());
+
+    // Creating the description doesn't start capture
+    CATapDescription *description = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:processes];
+    EXPECT_TRUE(description.exclusive);
+    EXPECT_TRUE([description.processes isEqualToArray:processes]);
+    [description release];
+  }
+}
+
+/**
  * @brief Verify the startup probe never mutes host audio and reports tap failure.
  */
 TEST(MacosAudioPermissionTest, SystemAudioPermissionProbeUsesUnmutedTemporaryTap) {

@@ -14,6 +14,7 @@
 
 // standard includes
 #include <atomic>
+#include <unistd.h>
 
 // local includes
 #include "coreaudio_helpers.h"
@@ -70,6 +71,19 @@ namespace platf {
     const bool started = [probe setupSystemTap:48000 frameSize:512 channels:2] == 0;
     [probe release];
     return started;
+  }
+
+  NSArray<NSNumber *> *system_tap_excluded_processes() {
+    const AudioObjectPropertyAddress address {kAudioHardwarePropertyTranslatePIDToProcessObject, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    const pid_t pid = getpid();
+    AudioObjectID process = kAudioObjectUnknown;
+    UInt32 size = sizeof(process);
+    const OSStatus status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(pid), &pid, &size, &process);
+    if (status != noErr || process == kAudioObjectUnknown) {
+      BOOST_LOG(warning) << "Couldn't exclude Sunshine from system audio capture, so clients may hear their own microphone: "sv << ca::Status(status);
+      return @[];
+    }
+    return @[@(process)];
   }
 
   /**
@@ -654,7 +668,7 @@ namespace platf {
   using namespace std::literals;
 
   BOOST_LOG(debug) << "Creating tap description for "sv << (int) channels << " channels (using stereo tap)"sv;
-  NSArray *excludeProcesses = @[];
+  NSArray *excludeProcesses = platf::system_tap_excluded_processes();
 
   // Always use stereo tap - it handles mono by duplicating to left/right channels
   CATapDescription *tapDescription = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excludeProcesses];
