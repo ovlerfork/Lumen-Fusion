@@ -28,7 +28,7 @@ location by modifying the configuration file.
 | Docker  | @code{}/config@endcode                          |
 | FreeBSD | @code{}~/.config/sunshine@endcode               |
 | Linux   | @code{}~/.config/sunshine@endcode               |
-| macOS   | @code{}~/.config/sunshine@endcode               |
+| macOS   | @code{}~/.config/lumina@endcode                 |
 | Windows | @code{}%ProgramFiles%\\Sunshine\\config@endcode |
 
 Although it is recommended to use the configuration UI, it is possible manually configure Sunshine by
@@ -1427,6 +1427,229 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td colspan="2">@code{}
             output_name = {daeac860-f4db-5208-b1f5-cf59444fb768}
             @endcode</td>
+    </tr>
+</table>
+
+### virtual_display
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Create a virtual display with the client's resolution and refresh rate for each stream, and capture it
+            instead of [output_name](#output_name).
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display = enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="2">Choices</td>
+        <td>disabled</td>
+        <td>Stream an existing display.</td>
+    </tr>
+    <tr>
+        <td>enabled</td>
+        <td>Create a virtual display for the stream.</td>
+    </tr>
+</table>
+
+### virtual_display_layout
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            How macOS arranges the virtual display.
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            extend
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_layout = adaptive
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="5">Choices</td>
+        <td>extend</td>
+        <td>Add the virtual display beside the local displays.</td>
+    </tr>
+    <tr>
+        <td>mirror</td>
+        <td>Mirror the main display. Refused on macOS virtual machines.</td>
+    </tr>
+    <tr>
+        <td>system</td>
+        <td>Keep the arrangement that macOS saved for the virtual display.</td>
+    </tr>
+    <tr>
+        <td>adaptive</td>
+        <td>Extend while a local display is usable, and be the main display otherwise. The desktop can outlive a disconnect.</td>
+    </tr>
+    <tr>
+        <td>primary</td>
+        <td>Always be the main display.</td>
+    </tr>
+</table>
+
+### virtual_display_local_disconnect
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            What happens to the desktop after the last client disconnects while a local display is usable.
+            This applies to the `adaptive` [virtual_display_layout](#virtual_display_layout).
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            remove
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_local_disconnect = retain
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="2">Choices</td>
+        <td>remove</td>
+        <td>Remove the virtual display. macOS moves its windows to the remaining displays.</td>
+    </tr>
+    <tr>
+        <td>retain</td>
+        <td>Keep the virtual display, its windows and its display mode until the app is quit or the desktop is released from the menu bar.</td>
+    </tr>
+</table>
+
+### virtual_display_headless_disconnect
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            What happens to the desktop after the last client disconnects while no local display is usable.
+            This applies to the `adaptive` [virtual_display_layout](#virtual_display_layout).
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            retain
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_headless_disconnect = remove
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="2">Choices</td>
+        <td>retain</td>
+        <td>Keep the virtual display, its windows and its display mode until the app is quit or the desktop is released from the menu bar.</td>
+    </tr>
+    <tr>
+        <td>remove</td>
+        <td>Remove the virtual display. macOS moves its windows to the remaining displays.</td>
+    </tr>
+</table>
+
+### virtual_display_retention_power
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The idle sleep to prevent while a desktop is retained. Closing the lid, a low battery and manual sleep still put
+            the Mac to sleep. This applies to the `adaptive` [virtual_display_layout](#virtual_display_layout).
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            display
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_retention_power = system
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="3">Choices</td>
+        <td>display</td>
+        <td>Prevent idle sleep of the displays and the system.</td>
+    </tr>
+    <tr>
+        <td>system</td>
+        <td>Prevent idle sleep of the system only.</td>
+    </tr>
+    <tr>
+        <td>none</td>
+        <td>Allow idle sleep.</td>
+    </tr>
+</table>
+
+### virtual_display_local_override
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Override the detection of usable local displays. Some monitors still appear connected after they are switched off.
+            This applies to the `adaptive` [virtual_display_layout](#virtual_display_layout).
+            @note{This option only applies to macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            auto
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            virtual_display_local_override = absent
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="3">Choices</td>
+        <td>auto</td>
+        <td>Detect active and awake displays, and ignore the built-in display while the lid is closed.</td>
+    </tr>
+    <tr>
+        <td>present</td>
+        <td>Assume there is a usable local display.</td>
+    </tr>
+    <tr>
+        <td>absent</td>
+        <td>Assume there is no usable local display.</td>
     </tr>
 </table>
 

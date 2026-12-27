@@ -14,6 +14,7 @@ extern "C" {
 #include <array>
 #include <cctype>
 #include <format>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -25,6 +26,7 @@ extern "C" {
 // local includes
 #include "client_extensions.h"
 #include "config.h"
+#include "display_device.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -523,7 +525,11 @@ namespace rtsp_stream {
 
       auto socket = std::move(next_socket);
 
-      auto launch_session {launch_event.view(0s)};
+      std::shared_ptr<launch_session_t> launch_session;
+      {
+        std::lock_guard lock(pending_mutex);
+        launch_session = pending_launch;
+      }
       if (launch_session) {
         // Associate the current RTSP session with this socket and start reading
         socket->session = launch_session;
@@ -561,43 +567,61 @@ namespace rtsp_stream {
      * @note If the client does not begin streaming within the ping_timeout,
      *       the session will be discarded.
      * @param launch_session Streaming session information.
+     * @return False if another launch is still pending or the host is shutting down.
      */
-    void session_raise(std::shared_ptr<launch_session_t> launch_session) {
-      // If a launch event is still pending, don't overwrite it.
-      if (launch_event.view(0s)) {
-        return;
+    bool session_raise(std::shared_ptr<launch_session_t> launch_session) {
+      std::lock_guard lock(pending_mutex);
+      if (mail::man->event<bool>(mail::shutdown)->peek() || !adaptive_display::valid(launch_session->desktop) || pending_launch) {
+        return false;
       }
+      pending_launch = launch_session;
 
-      // Raise the new launch session to prepare for the RTSP handshake
-      launch_event.raise(std::move(launch_session));
-
-      // Arm the timer to expire this launch session if the client times out
-      raised_timer.expires_after(config::stream.ping_timeout);
-      raised_timer.async_wait([this](const boost::system::error_code &ec) {
-        if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+      // The timer belongs to the server thread, so arm it there.
+      const auto deadline = std::chrono::steady_clock::now() + config::stream.ping_timeout;
+      boost::asio::post(io_context, [this, launch_session, deadline]() {
+        raised_timer.expires_at(deadline);
+        raised_timer.async_wait([this, launch_session](const boost::system::error_code &ec) {
+          if (!ec && discard_pending(launch_session)) {
+            BOOST_LOG(debug) << "Event timeout: "sv << launch_session->unique_id;
           }
-        }
+        });
       });
+      return true;
     }
 
     /**
-     * @brief Clear state for the oldest launch session.
+     * @brief Drop a pending launch and release what it prepared, unless its stream already started.
+     *
+     * @param expected Launch to drop, or null to drop any.
+     * @return True if a launch was dropped.
+     */
+    bool discard_pending(const std::shared_ptr<launch_session_t> &expected = nullptr) {
+      std::shared_ptr<launch_session_t> discarded;
+      {
+        std::lock_guard lock(pending_mutex);
+        if (!pending_launch || (expected && pending_launch != expected)) {
+          return false;
+        }
+        discarded = std::exchange(pending_launch, nullptr);
+      }
+
+      if (!discarded->claimed.exchange(true)) {
+        adaptive_display::abort(discarded->desktop);
+        if (session_count() == 0) {
+          display_device::release_virtual_display(discarded->id);
+        }
+      }
+      return true;
+    }
+
+    /**
+     * @brief Clear the pending launch once its control connection is established.
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
-      // We currently only support a single pending RTSP session,
-      // so the ID should always match the one for that session.
-      auto launch_session = launch_event.view(0s);
-      if (launch_session) {
-        if (launch_session->id != launch_session_id) {
-          BOOST_LOG(error) << "Attempted to clear unexpected session: "sv << launch_session_id << " vs "sv << launch_session->id;
-        } else {
-          raised_timer.cancel();
-          launch_event.pop();
-        }
+      std::lock_guard lock(pending_mutex);
+      if (pending_launch && pending_launch->id == launch_session_id) {
+        pending_launch.reset();
       }
     }
 
@@ -609,8 +633,6 @@ namespace rtsp_stream {
       auto lg = _session_slots.lock();
       return (int) _session_slots->size();
     }
-
-    safe::event_t<std::shared_ptr<launch_session_t>> launch_event;  ///< Launch event.
 
     /**
      * @brief Clear launch sessions.
@@ -655,22 +677,55 @@ namespace rtsp_stream {
     }
 
     /**
-     * @brief Removes the provided session from the set of sessions.
-     * @param session The session to remove.
+     * @brief Signal the session that holds a revoked virtual desktop ownership to stop.
+     *
+     * @param owner Ownership token.
      */
-    void remove(const std::shared_ptr<stream::session_t> &session) {
+    void stop_by_desktop_owner(adaptive_display::token owner) {
       auto lg = _session_slots.lock();
-      _session_slots->erase(session);
+      for (const auto &slot : *_session_slots) {
+        stream::session::stop_by_desktop_owner(*slot, owner);
+      }
     }
 
     /**
-     * @brief Inserts the provided session into the set of sessions.
-     * @param session The session to insert.
+     * @brief Claim a launch, then publish and start its streaming session.
+     *
+     * @param session The session to start.
+     * @param launch Launch that the session was created from.
+     * @param address Address of the client.
+     * @return False if the launch was already claimed or cancelled, or the session failed to start.
      */
-    void insert(const std::shared_ptr<stream::session_t> &session) {
+    bool start_session(const std::shared_ptr<stream::session_t> &session, launch_session_t &launch, const std::string &address) {
+      if (launch.claimed.exchange(true)) {
+        return false;
+      }
+
+      bool activated = false;
+      // Declared before the slot lock, so the native cleanup runs after it is released.
+      auto cleanup = util::fail_guard([this, &launch, &activated]() {
+        session_clear(launch.id);
+        if (activated) {
+          adaptive_display::finish(launch.desktop);
+        } else {
+          adaptive_display::abort(launch.desktop);
+        }
+      });
+
+      // Hold the lock from the last admission check until the session runs, so that a cancellation
+      // either prevents the start or finds the session here.
       auto lg = _session_slots.lock();
+      if (mail::man->event<bool>(mail::shutdown)->peek() || !(activated = adaptive_display::activate(launch.desktop))) {
+        return false;
+      }
       _session_slots->emplace(session);
+      if (stream::session::start(*session, address)) {
+        _session_slots->erase(session);
+        return false;
+      }
+      cleanup.disable();
       BOOST_LOG(info) << "New streaming session started [active sessions: "sv << _session_slots->size() << ']';
+      return true;
     }
 
     /**
@@ -700,6 +755,9 @@ namespace rtsp_stream {
 
     sync_util::sync_t<std::set<std::shared_ptr<stream::session_t>>> _session_slots;
 
+    std::mutex pending_mutex;
+    std::shared_ptr<launch_session_t> pending_launch;
+
     boost::asio::io_context io_context;
     tcp::acceptor acceptor {io_context};
     boost::asio::steady_timer raised_timer {io_context};
@@ -712,8 +770,8 @@ namespace rtsp_stream {
   /**
    * @brief Queue a launch session until the RTSP client connects.
    */
-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
-    server.session_raise(std::move(launch_session));
+  bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
+    return server.session_raise(std::move(launch_session));
   }
 
   void launch_session_clear(uint32_t launch_session_id) {
@@ -728,6 +786,7 @@ namespace rtsp_stream {
   }
 
   void terminate_sessions() {
+    server.discard_pending();
     server.clear(true);
     input::terminate_gamepads();
   }
@@ -738,6 +797,10 @@ namespace rtsp_stream {
   void terminate_sessions_by_cert(std::string_view cert) {
     server.clear_by_cert(cert);
     input::terminate_gamepads(cert);
+  }
+
+  void stop_by_desktop_owner(adaptive_display::token owner) {
+    server.stop_by_desktop_owner(owner);
   }
 
   /**
@@ -1290,12 +1353,9 @@ namespace rtsp_stream {
     }
 
     auto stream_session = stream::session::alloc(config, session);
-    rtsp_server->insert(stream_session);
-
-    if (stream::session::start(*stream_session, sock.remote_endpoint().address().to_string())) {
+    if (!rtsp_server->start_session(stream_session, session, sock.remote_endpoint().address().to_string())) {
       BOOST_LOG(error) << "Failed to start a streaming session"sv;
 
-      rtsp_server->remove(stream_session);
       respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
       return;
     }
@@ -1362,6 +1422,10 @@ namespace rtsp_stream {
     // Wait for shutdown
     shutdown_event->view();
 
+    // Refuse new clients before the current ones drain.
+    adaptive_display::close();
+    server.discard_pending();
+
     // Stop the server and join the server thread
     server.stop();
     rtsp_thread.join();
@@ -1413,3 +1477,7 @@ namespace rtsp_stream {
                      << "---End MessageBuffer---"sv << std::endl;
   }
 }  // namespace rtsp_stream
+
+#ifdef SUNSHINE_TESTS
+  #include "tests/unit/rtsp_ownership_tests.h"
+#endif

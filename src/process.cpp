@@ -28,6 +28,7 @@
 #include <openssl/sha.h>
 
 // local includes
+#include "adaptive_display.h"
 #include "config.h"
 #include "crypto.h"
 #include "display_device.h"
@@ -49,6 +50,11 @@
 namespace proc {
   using namespace std::literals;
   namespace pt = boost::property_tree;
+
+  namespace {
+    /// Serializes the app lifecycle between HTTP handlers, ending streams and the virtual desktop watcher.
+    std::recursive_mutex lifecycle_mutex;
+  }  // namespace
 
   proc_t proc;  ///< Global process registry used to track and terminate child processes.
 
@@ -230,6 +236,11 @@ namespace proc {
   }
 
   int proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
+    std::lock_guard lock(lifecycle_mutex);
+    if (!adaptive_display::valid(launch_session->desktop)) {
+      return 503;
+    }
+
     // Ensure starting from a clean slate
     terminate();
 
@@ -242,6 +253,7 @@ namespace proc {
       return 404;
     }
 
+    _desktop_epoch = launch_session->desktop.epoch;
     _app_id = app_id;
     _app = *iter;
     _app_prep_begin = std::begin(_app.prep_cmds);
@@ -351,6 +363,7 @@ namespace proc {
   }
 
   int proc_t::running() {
+    std::lock_guard lifecycle_lock(lifecycle_mutex);
 #ifndef _WIN32
     // On POSIX OSes, we must periodically wait for our children to avoid
     // them becoming zombies. This must be synchronized carefully with
@@ -390,6 +403,10 @@ namespace proc {
   }
 
   void proc_t::terminate() {
+    std::lock_guard lock(lifecycle_mutex);
+    if (const auto epoch = std::exchange(_desktop_epoch, 0)) {
+      adaptive_display::revoke(epoch);
+    }
     input::terminate_gamepads();
     std::error_code ec;
     placebo = false;
@@ -462,10 +479,12 @@ namespace proc {
   }
 
   std::string proc_t::get_last_run_app_name() {
+    std::lock_guard lock(lifecycle_mutex);
     return _app.name;
   }
 
   void proc_t::update_apps_and_env(proc_t &&other) {
+    std::lock_guard lock(lifecycle_mutex);
     if (_app_id > 0 || placebo) {
       // Preserve session-specific environment variables for the running app
       for (const auto &var : _env) {

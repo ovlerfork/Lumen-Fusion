@@ -170,13 +170,17 @@ namespace {
     EXPECT_NE(tray_data.menu[9].cb, nullptr);
     EXPECT_EQ(tray_data.menu[10].text, nullptr);
     #else
-    EXPECT_STREQ(tray_data.menu[6].text, "Check for Updates");
+    EXPECT_STREQ(tray_data.menu[6].text, "Launch at Login…");
     EXPECT_NE(tray_data.menu[6].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[7].text, "Restart");
+    EXPECT_STREQ(tray_data.menu[7].text, "Virtual Desktop…");
     EXPECT_NE(tray_data.menu[7].cb, nullptr);
-    EXPECT_STREQ(tray_data.menu[8].text, "Quit");
+    EXPECT_STREQ(tray_data.menu[8].text, "Check for Updates");
     EXPECT_NE(tray_data.menu[8].cb, nullptr);
-    EXPECT_EQ(tray_data.menu[9].text, nullptr);
+    EXPECT_STREQ(tray_data.menu[9].text, "Restart");
+    EXPECT_NE(tray_data.menu[9].cb, nullptr);
+    EXPECT_STREQ(tray_data.menu[10].text, "Quit");
+    EXPECT_NE(tray_data.menu[10].cb, nullptr);
+    EXPECT_EQ(tray_data.menu[11].text, nullptr);
     #endif
   #else
     EXPECT_STREQ(tray_data.menu[2].text, "Donate");

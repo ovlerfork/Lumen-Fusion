@@ -171,6 +171,7 @@ namespace proc {
 
   private:
     int _app_id;
+    std::uint64_t _desktop_epoch {};  // Managed virtual desktop launched with the app
 
     boost::process::v1::environment _env;
     std::vector<ctx_t> _apps;

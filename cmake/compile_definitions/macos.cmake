@@ -1,12 +1,13 @@
 # macos specific compile definitions
 
 add_compile_definitions(SUNSHINE_PLATFORM="macos")
+list(APPEND SUNSHINE_DEFINITIONS SUNSHINE_MACOS_CONFIG_DIR="${SUNSHINE_MACOS_CONFIG_DIR}")
 
 if (SUNSHINE_BUILD_HOMEBREW)
     set(SUNSHINE_ASSETS_DIR "${CMAKE_INSTALL_PREFIX}/${SUNSHINE_ASSETS_DIR}")
 else()
     # Bundle layout for macOS app builds
-    set(SUNSHINE_ASSETS_DIR "${CMAKE_PROJECT_NAME}.app/Contents/Resources/assets")
+    set(SUNSHINE_ASSETS_DIR "${SUNSHINE_APP_NAME}.app/Contents/Resources/assets")
     set(SUNSHINE_ASSETS_DIR_DEF "../Resources/assets")
 endif()
 
@@ -38,6 +39,7 @@ list(APPEND SUNSHINE_EXTERNAL_LIBRARIES
         ${IOKIT_LIBRARY}
         ${USER_NOTIFICATIONS_LIBRARY}
         ${SCREEN_CAPTURE_KIT_LIBRARY}
+        ${SERVICE_MANAGEMENT_LIBRARY}
         ${VIDEO_TOOLBOX_LIBRARY})
 
 set(APPLE_PLIST_TEMPLATE "${SUNSHINE_SOURCE_ASSETS_DIR}/macos/build/Info.plist.in")
@@ -46,6 +48,7 @@ set(APPLE_ENTITLEMENTS_FILE "${SUNSHINE_SOURCE_ASSETS_DIR}/macos/entitlements.pl
 configure_file("${APPLE_PLIST_TEMPLATE}" "${APPLE_PLIST_FILE}" @ONLY)
 
 set(PLATFORM_TARGET_FILES
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/adaptive_display.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/av_audio.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/av_audio.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/av_img_t.h"
@@ -55,6 +58,7 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/macos/display_helpers.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/display_helpers.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/input.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/login_item.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/microphone.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/misc.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/misc.h"
@@ -63,6 +67,10 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/macos/sc_capture.mm"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/sc_capture_loop.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/sc_capture_loop.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/signal_dispatcher.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display.h"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display.mm"
+        "${CMAKE_SOURCE_DIR}/src/platform/macos/virtual_display_mirror.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/vt_encoder.h"
         "${CMAKE_SOURCE_DIR}/src/platform/macos/vt_encoder.mm"
         "${tpcircularbuffer_SOURCE_DIR}/TPCircularBuffer.c"

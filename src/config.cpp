@@ -17,6 +17,7 @@
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -781,6 +782,12 @@ namespace config {
     {},  // encoder
     {},  // adapter_name
     {},  // output_name
+    "disabled"s,  // virtual_display
+    "extend"s,  // virtual_display_layout
+    "remove"s,  // virtual_display_local_disconnect
+    "retain"s,  // virtual_display_headless_disconnect
+    "display"s,  // virtual_display_retention_power
+    "auto"s,  // virtual_display_local_override
 
     {
       video_t::dd_t::config_option_e::disabled,  // configuration_option
@@ -1837,6 +1844,12 @@ namespace config {
     string_f(vars, "encoder", video.encoder);
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);
+    string_restricted_f(vars, "virtual_display", video.virtual_display, {"disabled"sv, "enabled"sv});
+    string_restricted_f(vars, "virtual_display_layout", video.virtual_display_layout, {"extend"sv, "mirror"sv, "system"sv, "primary"sv, "adaptive"sv});
+    string_restricted_f(vars, "virtual_display_local_disconnect", video.virtual_display_local_disconnect, {"remove"sv, "retain"sv});
+    string_restricted_f(vars, "virtual_display_headless_disconnect", video.virtual_display_headless_disconnect, {"retain"sv, "remove"sv});
+    string_restricted_f(vars, "virtual_display_retention_power", video.virtual_display_retention_power, {"display"sv, "system"sv, "none"sv});
+    string_restricted_f(vars, "virtual_display_local_override", video.virtual_display_local_override, {"auto"sv, "present"sv, "absent"sv});
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);
     generic_f(vars, "dd_resolution_option", video.dd.resolution_option, dd::resolution_option_from_view);
@@ -1876,6 +1889,12 @@ namespace config {
     list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
 
     string_f(vars, "audio_sink", audio.sink);
+#ifdef __APPLE__
+    // Earlier Lumen Fusion releases named the system audio, which is now selected by an empty value.
+    if (boost::iequals(audio.sink, "system"sv) || boost::iequals(audio.sink, "desktop"sv) || boost::iequals(audio.sink, "screencapturekit"sv)) {
+      audio.sink.clear();
+    }
+#endif
     string_f(vars, "virtual_sink", audio.virtual_sink);
     bool_f(vars, "stream_audio", audio.stream);
     bool_f(vars, "install_steam_audio_drivers", audio.install_steam_drivers);

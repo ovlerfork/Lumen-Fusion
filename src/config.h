@@ -152,6 +152,12 @@ namespace config {
     std::string encoder;  ///< Encoder backend name selected by configuration.
     std::string adapter_name;  ///< Display adapter name selected in configuration.
     std::string output_name;  ///< Display output name selected in configuration.
+    std::string virtual_display;  ///< Whether sessions get their own virtual display: "enabled" or "disabled" (macOS).
+    std::string virtual_display_layout;  ///< Arrangement of the virtual display: "extend", "mirror", "system", "primary" or "adaptive" (macOS).
+    std::string virtual_display_local_disconnect;  ///< Adaptive desktop after a disconnect with a usable local display: "remove" or "retain".
+    std::string virtual_display_headless_disconnect;  ///< Adaptive desktop after a disconnect without one: "retain" or "remove".
+    std::string virtual_display_retention_power;  ///< Idle sleep to prevent while retained: "display", "system" or "none".
+    std::string virtual_display_local_override;  ///< Local display detection: "auto", "present" or "absent".
 
     /**
      * @brief Display-device integration settings.

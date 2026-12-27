@@ -12,6 +12,7 @@
 #include <string>
 
 // local includes
+#include "adaptive_display.h"
 #include "crypto.h"
 #include "thread_safe.h"
 
@@ -83,6 +84,8 @@ namespace rtsp_stream {
    */
   struct launch_session_t {
     uint32_t id;  ///< RTSP launch-session identifier assigned before stream startup.
+    adaptive_display::token desktop;  ///< Ownership of the managed virtual desktop, if any.
+    std::atomic_bool claimed {false};  ///< Whether a stream or a cancellation took over this launch.
 
     crypto::aes_t gcm_key;  ///< AES-GCM key negotiated for encrypted RTSP messages.
     crypto::aes_t iv;  ///< Initial RTSP AES-GCM IV supplied by the client.
@@ -115,8 +118,10 @@ namespace rtsp_stream {
    * @brief Queue a launch session until the RTSP client connects.
    *
    * @param launch_session Session state prepared by the GameStream launch handler.
+   * @return False when another launch is still pending or the host is shutting down. The caller then
+   *         keeps the ownership of the session's virtual desktop.
    */
-  void launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
+  bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
 
   /**
    * @brief Clear state for the specified launch session.
@@ -140,6 +145,13 @@ namespace rtsp_stream {
    * @param cert Certificate data or object used by the operation.
    */
   void terminate_sessions_by_cert(std::string_view cert);
+
+  /**
+   * @brief Signal the session that holds a revoked virtual desktop ownership to stop.
+   *
+   * @param owner Ownership token.
+   */
+  void stop_by_desktop_owner(adaptive_display::token owner);
 
   /**
    * @brief Runs the RTSP server loop.

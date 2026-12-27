@@ -568,6 +568,7 @@ namespace stream {
     } control;  ///< Runtime state for the encrypted GameStream control channel.
 
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
+    adaptive_display::token desktop;  ///< Ownership of the managed virtual desktop, if any.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
 
@@ -712,6 +713,7 @@ namespace stream {
 
       // Once the control stream connection is established, RTSP session state can be torn down
       rtsp_stream::launch_session_clear(session_p->launch_session_id);
+      adaptive_display::established(session_p->desktop);
 
       session_p->control.peer = peer;
 
@@ -2359,6 +2361,12 @@ namespace stream {
       session.shutdown_event->raise(true);
     }
 
+    void stop_by_desktop_owner(session_t &session, adaptive_display::token owner) {
+      if (owner && session.desktop == owner) {
+        stop(session);
+      }
+    }
+
     /**
      * @brief Wait for worker threads owned by the session to exit.
      */
@@ -2386,6 +2394,7 @@ namespace stream {
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input, session.mail);
+      adaptive_display::finish(session.desktop);
 
       // If this is the last session, invoke the platform callbacks
       if (--running_sessions == 0) {
@@ -2404,6 +2413,7 @@ namespace stream {
           display_device::revert_configuration();
         }
 
+        display_device::release_virtual_display();
         platf::streaming_will_stop();
       }
 
@@ -2464,6 +2474,7 @@ namespace stream {
 
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
+      session->desktop = launch_session.desktop;
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
 
@@ -2532,3 +2543,7 @@ namespace stream {
     }
   }  // namespace session
 }  // namespace stream
+
+#ifdef SUNSHINE_TESTS
+  #include "tests/unit/stream_ownership_tests.h"
+#endif

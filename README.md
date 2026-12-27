@@ -4,9 +4,32 @@
     alt="Sunshine icon"
     width="256"
 />
-  <h1 align="center">Sunshine</h1>
-  <h4 align="center">Self-hosted game stream host for Moonlight.</h4>
+  <h1 align="center">Lumen Fusion</h1>
+  <h4 align="center">macOS game stream host for Moonlight, based on Sunshine.</h4>
 </div>
+
+## 🌙 Lumen Fusion
+
+Lumen Fusion is a modified version of [Sunshine](https://github.com/SunshineStream/Sunshine) by LizardByte and its
+contributors. It also builds on [Lumen](https://github.com/trollzem/Lumen). It is not an official Sunshine release, so
+please report problems to [Lumen Fusion](https://github.com/ovlerfork/Lumen-Fusion/issues) first.
+Like Sunshine, it is licensed under the [GPL-3.0](LICENSE). See [NOTICE](NOTICE) for third-party notices.
+
+It adds these features on macOS:
+
+* A [virtual display](docs/configuration.md#virtual_display) with the client's resolution and refresh rate
+* An [adaptive desktop](docs/configuration.md#virtual_display_layout) that can keep your windows after a disconnect
+* Launch at Login, from the menu bar or with `--login-item`
+
+Lumen Fusion stores its settings and pairings in `~/.config/lumina`, like its earlier releases.
+Build it with `scripts/macos_build.sh --skip-codesign`. Builds without a signing certificate get an ad-hoc signature,
+which changes with every build. macOS then asks for the Screen Recording, Accessibility and other permissions again.
+
+To run a development build next to an installed Lumen Fusion, add `--side-by-side`. It has its own name, bundle id and
+configuration directory (`~/.config/lumen-fusion-next`). Set a different [port](docs/configuration.md#port) in it,
+because both apps use the same port by default.
+
+The rest of this page describes Sunshine.
 
 <div align="center">
   <!-- Keep whitespace outside the badge links to avoid an underlined gap. -->

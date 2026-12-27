@@ -14,6 +14,7 @@
 // platform includes
 #ifdef __APPLE__
   #include "platform/macos/misc.h"
+  #include "platform/macos/signal_dispatcher.h"
 
   #include <mach-o/dyld.h>
 #endif
@@ -32,12 +33,14 @@
 #endif
 
 // local includes
+#include "adaptive_display.h"
 #include "confighttp.h"
 #include "display_device.h"
 #include "entry_handler.h"
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
+#include "login_item.h"
 #include "main.h"
 #include "nvhttp.h"
 #include "platform/permissions.h"
@@ -49,6 +52,22 @@
 
 using namespace std::literals;
 
+#ifdef __APPLE__
+macos_signal::dispatcher signal_dispatcher;  ///< Runs signal callbacks on a normal thread.
+
+/**
+ * @brief Register the handler invoked for a POSIX signal.
+ *
+ * @param sig Native signal number being handled.
+ * @param fn Signal handler function to install.
+ */
+template<class FN>
+void on_signal(int sig, FN &&fn) {
+  if (!signal_dispatcher.register_handler(sig, std::forward<FN>(fn))) {
+    BOOST_LOG(error) << "Failed to register the handler for signal "sv << sig;
+  }
+}
+#else
 std::map<int, std::function<void()>> signal_handlers;  ///< Signal handlers.
 
 /**
@@ -72,6 +91,7 @@ void on_signal(int sig, FN &&fn) {
 
   std::signal(sig, on_signal_forwarder);
 }
+#endif
 
 /**
  * @brief Dispatch commands through a common signature, ignoring arguments each command does not need.
@@ -86,6 +106,11 @@ std::map<std::string_view, std::function<int(const char *name, int argc, char **
   {"version"sv, [](const char *, int, char **) {
      return args::version();
    }},
+#ifdef __APPLE__
+  {"login-item"sv, [](const char *name, int argc, char **argv) {
+     return login_item::command(name, argc, argv);
+   }},
+#endif
 #ifdef _WIN32
   {"restore-nvprefs-undo"sv, [](const char *, int, char **) {
      return args::restore_nvprefs_undo();
@@ -386,6 +411,9 @@ int main(int argc, char *argv[]) {
 #endif
 
   task_pool.start(1);
+  auto desktop_shutdown_guard = util::fail_guard([]() {
+    adaptive_display::shutdown();
+  });
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -428,6 +456,13 @@ int main(int argc, char *argv[]) {
 
     display_device_deinit_guard = nullptr;
   });
+
+#ifdef __APPLE__
+  // The callbacks use locals of this function, so end them before those locals are destroyed.
+  auto signal_dispatcher_guard = util::fail_guard([]() {
+    signal_dispatcher.stop();
+  });
+#endif
 
 #ifdef _WIN32
   // Terminate gracefully on Windows when console window is closed
@@ -520,6 +555,10 @@ int main(int argc, char *argv[]) {
     system_tray::init_tray_threaded();
 #else
     system_tray::init_tray();
+    // A signal that arrived while the tray was starting could not stop it.
+    if (shutdown_event->peek()) {
+      system_tray::end_tray();
+    }
 #endif
   }
 
@@ -566,6 +605,8 @@ int main(int argc, char *argv[]) {
   httpThread.join();
   configThread.join();
   rtspThread.join();
+  // The sessions have drained, so release the virtual desktop while logging and tasks still work.
+  adaptive_display::shutdown();
 
   task_pool.stop();
   task_pool.join();

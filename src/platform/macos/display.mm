@@ -26,6 +26,7 @@
 #include "src/platform/macos/misc.h"
 #import "src/platform/macos/sc_capture.h"
 #include "src/platform/macos/sc_capture_loop.h"
+#include "src/platform/macos/virtual_display.h"
 #include "src/platform/macos/vt_encoder.h"
 #include "src/utility.h"
 
@@ -587,9 +588,14 @@ namespace platf {
       return nullptr;
     }
 
-    BOOST_LOG(debug) << "Waking display for capture selector ["sv << display_name << ']';
-    if (!display_device::wake_display(display_name, 1s)) {
-      BOOST_LOG(debug) << "Display wake attempt did not expose the requested display ["sv << display_name << ']';
+    // A virtual display is awake by itself. Waking the local displays would change the topology that
+    // its layout was chosen for.
+    const CGDirectDisplayID virtual_target {virtual_display::target_id()};
+    if (!virtual_target) {
+      BOOST_LOG(debug) << "Waking display for capture selector ["sv << display_name << ']';
+      if (!display_device::wake_display(display_name, 1s)) {
+        BOOST_LOG(debug) << "Display wake attempt did not expose the requested display ["sv << display_name << ']';
+      }
     }
 
     auto display_power_guard = display_device::keep_display_awake("Sunshine display capture");
@@ -602,7 +608,10 @@ namespace platf {
     // Default to main display
     CGDirectDisplayID display_id = CGMainDisplayID();
 
-    if (const auto configured_display_id {parse_display_id(display_name)}) {
+    if (virtual_target) {
+      display_id = virtual_target;
+      BOOST_LOG(info) << "Capturing the virtual display"sv << (virtual_target == virtual_display::id() ? ""sv : " through its mirror master"sv);
+    } else if (const auto configured_display_id {parse_display_id(display_name)}) {
       display_id = *configured_display_id;
     } else if (!display_name.empty()) {
       BOOST_LOG(warning) << "Configured display ["sv << display_name

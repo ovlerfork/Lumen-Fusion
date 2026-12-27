@@ -11,6 +11,7 @@
 #include <boost/asio.hpp>
 
 // local includes
+#include "adaptive_display.h"
 #include "audio.h"
 #include "crypto.h"
 #include "video.h"
@@ -74,6 +75,13 @@ namespace stream {
      * @param session Active streaming or pairing session for the request.
      */
     void stop(session_t &session);
+    /**
+     * @brief Stop a streaming session if it uses the given virtual desktop ownership.
+     *
+     * @param session Active streaming or pairing session for the request.
+     * @param owner Ownership token that has been revoked.
+     */
+    void stop_by_desktop_owner(session_t &session, adaptive_display::token owner);
     /**
      * @brief Wait for worker threads owned by the session to exit.
      *

@@ -82,10 +82,12 @@
   #endif
 
   // local includes
+  #include "adaptive_display.h"
   #include "config.h"
   #include "confighttp.h"
   #include "display_device.h"
   #include "logging.h"
+  #include "login_item.h"
   #include "platform/common.h"
   #include "process.h"
   #include "src/entry_handler.h"
@@ -253,6 +255,16 @@ namespace system_tray {
     std::ignore = display_device::reset_persistence();
   }
 
+  #ifdef __APPLE__
+  void tray_login_item_cb([[maybe_unused]] struct tray_menu *item) {
+    login_item::show_settings_panel();
+  }
+
+  void tray_virtual_desktop_cb([[maybe_unused]] struct tray_menu *item) {
+    adaptive_display::show_status_panel();
+  }
+  #endif
+
   void tray_restart_cb([[maybe_unused]] struct tray_menu *item) {
     BOOST_LOG(info) << "Restarting from system tray"sv;
 
@@ -338,6 +350,10 @@ namespace system_tray {
   // Currently display device settings are only supported on Windows
   #ifdef _WIN32
         {.text = "Reset Display Device Config", .cb = tray_reset_display_device_config_cb},
+  #endif
+  #ifdef __APPLE__
+        {.text = "Launch at Login…", .cb = tray_login_item_cb},
+        {.text = "Virtual Desktop…", .cb = tray_virtual_desktop_cb},
   #endif
         {.text = "Check for Updates", .cb = [](struct tray_menu *) {
            updates::request_check();

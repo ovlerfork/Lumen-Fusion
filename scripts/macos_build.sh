@@ -5,13 +5,15 @@ set -euo pipefail
 
 # Default value for arguments
 num_processors=$(sysctl -n hw.ncpu)
-publisher_name="LizardByte"
-publisher_website="https://app.lizardbyte.dev"
-publisher_issue_url="https://app.lizardbyte.dev/support"
+publisher_name="Lumen Fusion"
+publisher_website="https://github.com/ovlerfork/Lumen-Fusion"
+publisher_issue_url="https://github.com/ovlerfork/Lumen-Fusion/issues"
 step="all"
 build_docs="OFF"
 build_tests="ON"
 build_type="Release"
+app_name="Lumen Fusion"
+side_by_side="OFF"
 sign_app="true"
 notarize="true"
 
@@ -71,7 +73,8 @@ Options:
   --debug                  Build in debug mode.
   --build-docs             Build docs.
   --skip-tests             Don't build the test suite.
-  --skip-codesign          Don't sign/notarize the bundle.
+  --side-by-side           Use a separate app name, bundle id and configuration directory.
+  --skip-codesign          Use an ad-hoc signature and don't notarize the dmg.
   --skip-notarize          Don't notarize the dmg.
 
 Steps:
@@ -109,6 +112,7 @@ function run_step_cmake() {
     "-DQt6_DIR=$(brew --prefix qtbase 2>/dev/null)/lib/cmake/Qt6"
     "-DQt6Svg_DIR=$(brew --prefix qtsvg 2>/dev/null)/lib/cmake/Qt6Svg"
     "-DSUNSHINE_ENABLE_TRAY=ON"
+    "-DSUNSHINE_MACOS_SIDE_BY_SIDE=${side_by_side}"
   )
 
   if [[ -n "${sign_app}" ]]; then
@@ -158,11 +162,11 @@ function run_step_dmg() {
   cpack -G DragNDrop --config "${build_dir}/CPackConfig.cmake" --verbose
 
   if [[ -n "${sign_app}" && -n "${notarize}" ]]; then
-    time xcrun notarytool submit "${build_dir}/cpack_artifacts/Sunshine.dmg" \
+    time xcrun notarytool submit "${build_dir}/cpack_artifacts/${app_name}.dmg" \
       --keychain-profile "notarytool-password" \
       --wait \
       --timeout 15m
-    xcrun stapler staple -v "${build_dir}/cpack_artifacts/Sunshine.dmg"
+    xcrun stapler staple -v "${build_dir}/cpack_artifacts/${app_name}.dmg"
   fi
   return 0
 }
@@ -225,6 +229,10 @@ while getopts ":h-:" opt; do
           ;;
         skip-tests)
           build_tests="OFF"
+          ;;
+        side-by-side)
+          side_by_side="ON"
+          app_name="Lumen Fusion Next"
           ;;
         skip-codesign)
          sign_app=""
