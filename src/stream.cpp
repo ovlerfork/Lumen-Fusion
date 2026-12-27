@@ -22,6 +22,8 @@
 #include "compat/moonlight.h"
 
 // local includes
+#include "client_extensions.h"
+#include "client_microphone.h"
 #include "config.h"
 #include "display_device.h"
 #include "globals.h"
@@ -566,6 +568,9 @@ namespace stream {
       platf::feedback_queue_t feedback_queue;  ///< Queue of controller feedback awaiting control-channel delivery.
       safe::mail_raw_t::event_t<video::hdr_info_t> hdr_queue;  ///< Queue of HDR metadata awaiting control-channel delivery.
     } control;  ///< Runtime state for the encrypted GameStream control channel.
+
+    bool mic_enabled;  ///< Whether the client set up a microphone stream.
+    crypto::aes_t mic_key;  ///< AES key for microphone packets.
 
     std::uint32_t launch_session_id;  ///< RTSP launch-session ID associated with this stream.
     adaptive_display::token desktop;  ///< Ownership of the managed virtual desktop, if any.
@@ -2385,6 +2390,9 @@ namespace stream {
         task_pool.cancel(force_kill);
       });
 
+      // Stop accepting audio from the client before waiting for anything else
+      client_mic::session_ended(session.launch_session_id);
+
       BOOST_LOG(debug) << "Waiting for video to end..."sv;
       session.videoThread.join();
       BOOST_LOG(debug) << "Waiting for audio to end..."sv;
@@ -2450,6 +2458,16 @@ namespace stream {
 
       session.audioThread = std::jthread {audioThread, &session};
       session.videoThread = std::jthread {videoThread, &session};
+
+      if (session.mic_enabled) {
+        client_mic::session_started({
+          session.launch_session_id,
+          addr,
+          (session.config.encryptionFlagsEnabled & client_ext::SS_ENC_MICROPHONE) != 0,
+          session.mic_key,
+          session.audio.avRiKeyId,
+        });
+      }
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
 
@@ -2533,6 +2551,11 @@ namespace stream {
       session->audio.avRiKeyId = util::endian::big(*(std::uint32_t *) launch_session.iv.data());
       session->audio.sequenceNumber = 0;
       session->audio.timestamp = 0;
+
+      session->mic_enabled = launch_session.setup_mic;
+      if (session->mic_enabled) {
+        session->mic_key = launch_session.gcm_key;
+      }
 
       session->control.peer = nullptr;
       session->state.store(state_e::STOPPED, std::memory_order_relaxed);

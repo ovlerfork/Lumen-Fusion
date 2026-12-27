@@ -53,6 +53,16 @@ namespace platf {
   bool request_microphone_permission();
 
   /**
+   * @brief List the processes whose playback the system audio tap must not capture or mute.
+   *
+   * Sunshine itself only plays the client's microphone audio. Capturing it would send the client's voice back, and
+   * a muting tap would silence it before applications could record it.
+   *
+   * @return Core Audio process object of this process, or an empty array when it is unknown.
+   */
+  NSArray<NSNumber *> *system_tap_excluded_processes();
+
+  /**
    * @brief Provide captured PCM frames to AudioConverter.
    *
    * @param inAudioConverter In audio converter.

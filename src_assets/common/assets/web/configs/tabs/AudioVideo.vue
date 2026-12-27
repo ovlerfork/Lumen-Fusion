@@ -17,26 +17,33 @@ const props = defineProps({
 
 const config = ref(props.config)
 const sinks = ref(null)
-const devices = computed(() => {
-  if (!sinks.value) return null
+const micSinks = ref(null)
+
+function describeDevices(found) {
+  if (!found) return null
 
   const counts = new Map()
-  for (const name of Object.values(sinks.value)) {
+  for (const name of Object.values(found)) {
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
 
-  return Object.entries(sinks.value).map(([id, name]) => {
+  return Object.entries(found).map(([id, name]) => {
     // Hide long Windows endpoint IDs unless they're needed to distinguish identical names.
     const showId = id !== name && (props.platform !== 'windows' || counts.get(name) > 1)
     return { id, name, label: showId ? `${name} (${id})` : name }
   })
-})
+}
+
+const devices = computed(() => describeDevices(sinks.value))
+const micDevices = computed(() => describeDevices(micSinks.value))
 
 onMounted(async () => {
   try {
     const response = await fetch('./api/audio-sinks')
     if (response.ok) {
-      sinks.value = (await response.json()).sinks ?? null
+      const found = await response.json()
+      sinks.value = found.sinks ?? null
+      micSinks.value = found.mic_devices ?? null
     }
   } catch {
     // Automatic selection and manual entry still work without device discovery.
@@ -119,6 +126,38 @@ onMounted(async () => {
                   v-model="config.external_audio"
                   default="false"
         ></Checkbox>
+      </template>
+      <template #macos>
+        <!-- Client Microphone -->
+        <Checkbox class="mb-3"
+                  id="stream_mic"
+                  locale-prefix="config"
+                  v-model="config.stream_mic"
+                  default="true"
+        ></Checkbox>
+
+        <!-- Client Microphone Device -->
+        <div class="mb-3">
+          <AudioSinkSelector
+              id="mic_device"
+              v-model="config.mic_device"
+              :platform="platform"
+              :devices="micDevices"
+              placeholder="BlackHole 2ch"
+          />
+          <div class="form-text">
+            {{ $t('config.mic_device_desc') }}<br>
+            <a href="https://github.com/ExistentialAudio/BlackHole" target="_blank">BlackHole</a>
+          </div>
+        </div>
+
+        <!-- Client Microphone Volume -->
+        <div class="mb-3">
+          <label for="mic_volume" class="form-label">{{ $t('config.mic_volume') }}</label>
+          <input type="number" class="form-control" id="mic_volume" min="0" max="400" placeholder="100"
+                 v-model="config.mic_volume" />
+          <div class="form-text">{{ $t('config.mic_volume_desc') }}</div>
+        </div>
       </template>
     </PlatformLayout>
 

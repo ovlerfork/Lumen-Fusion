@@ -11,6 +11,7 @@
 #include <miniupnpc/upnpcommands.h>
 
 // local includes
+#include "client_microphone.h"
 #include "config.h"
 #include "confighttp.h"
 #include "globals.h"
@@ -110,6 +111,11 @@ namespace upnp {
         {{gs_http, gs_http, "TCP"s}, "Sunshine - Client HTTP"s},
         {{gs_https, gs_https, "TCP"s}, "Sunshine - Client HTTPS"s},
       });
+
+      if (client_mic::enabled()) {
+        auto mic = std::to_string(net::map_port(stream::MIC_STREAM_PORT));
+        mappings.emplace_back(mapping_t {{mic, mic, "UDP"s}, "Sunshine - Microphone"s});
+      }
 
       // Only map port for the Web Manager if it is configured to accept connection from WAN
       if (net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN) {

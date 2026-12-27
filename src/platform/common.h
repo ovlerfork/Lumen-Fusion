@@ -11,9 +11,12 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 // lib includes
 #include <boost/core/noncopyable.hpp>
@@ -1036,6 +1039,64 @@ namespace platf {
    * @return Available sinks, or no value if discovery failed.
    */
   std::optional<audio_sink_map_t> audio_sinks();
+
+  /**
+   * @brief Audio output device that could receive client microphone audio.
+   */
+  struct mic_output_device_t {
+    std::string uid;  ///< Persistent device identifier.
+    std::string name;  ///< Display name.
+    bool has_output;  ///< Whether audio can be played to the device.
+    bool has_input;  ///< Whether applications can record from the device.
+    bool is_virtual;  ///< Whether the device is implemented in software rather than by hardware.
+  };
+
+  /**
+   * @brief Playback of client microphone audio into a device that applications select as their microphone.
+   *
+   * One thread calls all functions. Audio is 48 kHz mono.
+   */
+  class mic_output_t {
+  public:
+    virtual ~mic_output_t() = default;
+
+    /**
+     * @brief Open the device if needed, and recover from removal, return, and format changes.
+     *
+     * @return True while the device is consuming audio.
+     */
+    virtual bool maintain() = 0;
+
+    /**
+     * @brief Count samples waiting to be played.
+     *
+     * @return Samples written but not yet consumed by the device.
+     */
+    virtual std::size_t buffered() const = 0;
+
+    /**
+     * @brief Queue samples for playback. Samples that do not fit are dropped.
+     *
+     * @param samples Samples in the range -1 to 1.
+     */
+    virtual void write(std::span<const float> samples) = 0;
+  };
+
+  /**
+   * @brief List audio devices without opening them.
+   *
+   * @return Devices known to the audio system; empty on platforms without client microphone support.
+   */
+  std::vector<mic_output_device_t> mic_output_devices();
+
+  /**
+   * @brief Create a player for client microphone audio. The device is opened by mic_output_t::maintain().
+   *
+   * @param preference Configured device UID or name, or empty for automatic selection.
+   * @param capture_sink Configured capture device, which must not receive microphone audio.
+   * @return Player, or nullptr on platforms without client microphone support.
+   */
+  std::unique_ptr<mic_output_t> mic_output(const std::string &preference, const std::string &capture_sink);
 
   /**
    * @brief Create the platform audio controller.

@@ -646,6 +646,10 @@ If you prefer to manage your own loopback device, you can still use
 [BlackHole](https://github.com/ExistentialAudio/BlackHole)
 and enter its device name in the [audio_sink](configuration.md#audio_sink) field.
 
+Clients such as VoidLink can also send their microphone to the host. Install
+[BlackHole](https://github.com/ExistentialAudio/BlackHole) 2ch and select it as the microphone in your applications.
+See [stream_mic](configuration.md#stream_mic).
+
 > [!NOTE]
 > Command Keys are not forwarded by Moonlight. Right Option-Key is mapped to CMD-Key.
 

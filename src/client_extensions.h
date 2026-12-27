@@ -20,6 +20,8 @@ namespace client_ext {
   constexpr std::uint16_t MSG_CLIPBOARD = 0x5508;  ///< Clipboard frame, both directions.
   constexpr std::uint16_t MSG_DS5_HAPTICS_PCM = 0x550A;  ///< DualSense haptics PCM, host to client.
 
+  constexpr std::uint32_t SS_ENC_MICROPHONE = 0x08;  ///< Encryption flag for the client microphone stream.
+
   /**
    * @brief Check whether a launch request came from VoidLink.
    *
