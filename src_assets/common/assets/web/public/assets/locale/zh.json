@@ -507,6 +507,8 @@
     "virtual_sink": "虚拟音频输出设备",
     "virtual_sink_desc": "自动使用Steam直播扬声器。选择虚拟设备以保持主机静音。 如果您选择物理扬声器，音频可以在主机上播放。",
     "virtual_sink_placeholder": "Steam Streaming Speakers",
+    "voidlink_display_settings": "VoidLink 显示器设置",
+    "voidlink_display_settings_desc": "允许已配对的 VoidLink 客户端选择要串流的显示器及其排列方式，仅对该次串流生效。VoidLink 只对 Foundation Sunshine 主机提供这些设置，因此本机会向其报告相应的版本号。",
     "vt_coder": "VideoToolbox 编码器",
     "vt_realtime": "VideoToolbox 实时编码",
     "wan_encryption_mode": "公网加密模式",

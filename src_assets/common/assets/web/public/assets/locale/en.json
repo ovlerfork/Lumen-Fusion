@@ -507,6 +507,8 @@
     "virtual_sink": "Virtual Sink",
     "virtual_sink_desc": "Automatic uses Steam Streaming Speakers when available. Choose a virtual device to keep the host quiet. If you select physical speakers, audio may play on the host.",
     "virtual_sink_placeholder": "Steam Streaming Speakers",
+    "voidlink_display_settings": "VoidLink Display Settings",
+    "voidlink_display_settings_desc": "Let paired VoidLink clients choose the display to stream and how it is arranged. The choice applies to that stream only. VoidLink offers these settings only to Foundation Sunshine hosts, so this host reports a matching version to it.",
     "vt_coder": "VideoToolbox Coder",
     "vt_realtime": "VideoToolbox Realtime Encoding",
     "wan_encryption_mode": "WAN Encryption Mode",
