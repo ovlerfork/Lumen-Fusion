@@ -49,21 +49,48 @@ protected:
   }
 };
 
-TEST_F(VirtualDisplayConfigTest, InvalidValuesKeepDefaults) {
+TEST_F(VirtualDisplayConfigTest, DefaultsAndInvalidValuesPreserveExistingLayout) {
   apply("");
   EXPECT_EQ(config::video.virtual_display, "disabled");
   EXPECT_EQ(config::video.virtual_display_layout, "extend");
+  EXPECT_EQ(config::video.virtual_display_local_disconnect, "remove");
+  EXPECT_EQ(config::video.virtual_display_headless_disconnect, "retain");
+  EXPECT_EQ(config::video.virtual_display_retention_power, "display");
+  EXPECT_EQ(config::video.virtual_display_local_override, "auto");
 
-  apply("virtual_display = invalid\nvirtual_display_layout = invalid\n");
+  apply("virtual_display = invalid\n"
+        "virtual_display_layout = invalid\n"
+        "virtual_display_local_disconnect = invalid\n"
+        "virtual_display_headless_disconnect = invalid\n"
+        "virtual_display_retention_power = invalid\n"
+        "virtual_display_local_override = invalid\n");
   EXPECT_EQ(config::video.virtual_display, "disabled");
   EXPECT_EQ(config::video.virtual_display_layout, "extend");
+  EXPECT_EQ(config::video.virtual_display_local_disconnect, "remove");
+  EXPECT_EQ(config::video.virtual_display_headless_disconnect, "retain");
+  EXPECT_EQ(config::video.virtual_display_retention_power, "display");
+  EXPECT_EQ(config::video.virtual_display_local_override, "auto");
 }
 
-TEST_F(VirtualDisplayConfigTest, AcceptsLayouts) {
-  apply("virtual_display = enabled\n");
-  EXPECT_EQ(config::video.virtual_display, "enabled");
-  for (const std::string layout : {"extend", "mirror", "system", "primary"}) {
-    apply("virtual_display_layout = " + layout);
+TEST_F(VirtualDisplayConfigTest, AcceptsLayoutsAndAdaptivePolicies) {
+  for (const auto *layout : {"extend", "mirror", "system", "adaptive", "primary"}) {
+    apply(std::string {"virtual_display_layout = "} + layout);
     EXPECT_EQ(config::video.virtual_display_layout, layout);
   }
+  apply("virtual_display = enabled\n"
+        "virtual_display_layout = adaptive\n"
+        "virtual_display_local_disconnect = retain\n"
+        "virtual_display_headless_disconnect = remove\n"
+        "virtual_display_retention_power = system\n"
+        "virtual_display_local_override = present\n");
+  EXPECT_EQ(config::video.virtual_display, "enabled");
+  EXPECT_EQ(config::video.virtual_display_layout, "adaptive");
+  EXPECT_EQ(config::video.virtual_display_local_disconnect, "retain");
+  EXPECT_EQ(config::video.virtual_display_headless_disconnect, "remove");
+  EXPECT_EQ(config::video.virtual_display_retention_power, "system");
+  EXPECT_EQ(config::video.virtual_display_local_override, "present");
+  apply("virtual_display_retention_power = none\n"
+        "virtual_display_local_override = absent\n");
+  EXPECT_EQ(config::video.virtual_display_retention_power, "none");
+  EXPECT_EQ(config::video.virtual_display_local_override, "absent");
 }

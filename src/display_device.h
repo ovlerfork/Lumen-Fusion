@@ -117,7 +117,8 @@ namespace display_device {
    *
    * A display that already has this mode is reused and keeps its ID. Any other mode replaces the
    * display, so its ID changes, and a running capture reinitializes on the new display. The encoded
-   * stream size does not change with it.
+   * stream size does not change with it. A managed desktop (the "adaptive" and "primary" layouts)
+   * keeps its owners and layout when it is resized; it has to be created by a launch first.
    *
    * The call blocks for a few seconds while the display starts. Do not call it from the capture,
    * control or audio threads. Calls from different threads are serialized. The display is released
@@ -129,7 +130,8 @@ namespace display_device {
    * @param launch_id ID of a launch session that has not started streaming, so the display is also
    *                  released when that client never connects. Use 0 while streaming.
    * @return CGDirectDisplayID of the virtual display, or 0 when it is unsupported or creation failed.
-   *         After a failed resize there is no virtual display and capture uses the configured one.
+   *         After a failed resize capture falls back to the configured display, or the session ends
+   *         if it uses a managed desktop.
    *
    * @examples
    * const auto display_id { ensure_virtual_display(2388, 1668, 120) };
@@ -147,6 +149,8 @@ namespace display_device {
 
   /**
    * @brief Release the virtual display and restore the local display layout.
+   *
+   * A managed desktop is left alone, because its owners decide when it is released.
    *
    * @param launch_id Release only when this launch session created the display, or 0 to always release.
    */

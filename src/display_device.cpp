@@ -25,6 +25,7 @@
 #include <display_device/settings_manager_interface.h>
 
 // local includes
+#include "adaptive_display.h"
 #include "audio.h"
 #include "platform/common.h"
 #include "rtsp.h"
@@ -980,7 +981,12 @@ namespace display_device {
   }  // namespace
 
   std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id) {
-    const auto &layout {config::video.virtual_display_layout};
+    if (adaptive_display::enabled()) {
+      return adaptive_display::resize(width, height, fps);
+    }
+
+    // Without a managed desktop there is no topology to adapt to.
+    const auto layout {config::video.virtual_display_layout == "adaptive" ? "extend"s : config::video.virtual_display_layout};
     std::lock_guard lock {virtual_display_mutex};
     const auto display_id {platf::virtual_display::ensure(width, height, fps, layout)};
     if (!display_id) {
@@ -996,12 +1002,16 @@ namespace display_device {
   }
 
   void create_virtual_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
-    if (video_config.virtual_display == "enabled") {
+    if (video_config.virtual_display == "enabled" && !adaptive_display::enabled()) {
       ensure_virtual_display(session.width, session.height, session.fps, session.id);
     }
   }
 
   void release_virtual_display(std::uint32_t launch_id) {
+    if (adaptive_display::enabled()) {
+      return;
+    }
+
     std::lock_guard lock {virtual_display_mutex};
     if (launch_id && launch_id != virtual_display_owner) {
       return;

@@ -25,6 +25,7 @@
 #include <Simple-Web-Server/server_http.hpp>
 
 // local includes
+#include "adaptive_display.h"
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
@@ -1429,6 +1430,20 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
+    auto desktop_guard = util::fail_guard([&launch_session]() {
+      adaptive_display::abort(launch_session->desktop);
+    });
+    if (adaptive_display::enabled()) {
+      // Prepare the desktop before anything else can wake the local displays.
+      launch_session->desktop = adaptive_display::prepare(true, launch_session->width, launch_session->height, launch_session->fps);
+      if (!launch_session->desktop) {
+        tree.put("root.gamesession", 0);
+        tree.put("root.<xmlattr>.status_code", 503);
+        tree.put("root.<xmlattr>.status_message", "Failed to prepare the virtual desktop. Check the local display detection setting.");
+
+        return;
+      }
+    }
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1488,7 +1503,14 @@ namespace nvhttp {
     );
     tree.put("root.gamesession", 1);
 
-    rtsp_stream::launch_session_raise(launch_session);
+    if (!rtsp_stream::launch_session_raise(launch_session)) {
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", "Another client is still connecting to this host");
+      tree.put("root.gamesession", 0);
+
+      return;
+    }
+    desktop_guard.disable();
 
     // Stream was started successfully, we will revert the config when the app or session terminates
     revert_display_configuration = false;
@@ -1546,6 +1568,20 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
+    auto desktop_guard = util::fail_guard([&launch_session]() {
+      adaptive_display::abort(launch_session->desktop);
+    });
+    if (adaptive_display::enabled()) {
+      // Prepare the desktop before anything else can wake the local displays.
+      launch_session->desktop = adaptive_display::prepare(false, launch_session->width, launch_session->height, launch_session->fps);
+      if (!launch_session->desktop) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 503);
+        tree.put("root.<xmlattr>.status_message", "The virtual desktop is not available. Quit the app and start it again.");
+
+        return;
+      }
+    }
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at
@@ -1592,7 +1628,14 @@ namespace nvhttp {
     );
     tree.put("root.resume", 1);
 
-    rtsp_stream::launch_session_raise(launch_session);
+    if (!rtsp_stream::launch_session_raise(launch_session)) {
+      tree.put("root.<xmlattr>.status_code", 503);
+      tree.put("root.<xmlattr>.status_message", "Another client is still connecting to this host");
+      tree.put("root.resume", 0);
+
+      return;
+    }
+    desktop_guard.disable();
   }
 
   /**
@@ -1616,6 +1659,8 @@ namespace nvhttp {
     tree.put("root.cancel", 1);
     tree.put("root.<xmlattr>.status_code", 200);
 
+    // Revoke first, so that the ending sessions do not retain the desktop for a resume.
+    adaptive_display::revoke();
     rtsp_stream::terminate_sessions();
 
     if (proc::proc.running() > 0) {

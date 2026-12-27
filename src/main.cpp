@@ -33,6 +33,7 @@
 #endif
 
 // local includes
+#include "adaptive_display.h"
 #include "confighttp.h"
 #include "display_device.h"
 #include "entry_handler.h"
@@ -404,6 +405,9 @@ int main(int argc, char *argv[]) {
 #endif
 
   task_pool.start(1);
+  auto desktop_shutdown_guard = util::fail_guard([]() {
+    adaptive_display::shutdown();
+  });
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -595,6 +599,8 @@ int main(int argc, char *argv[]) {
   httpThread.join();
   configThread.join();
   rtspThread.join();
+  // The sessions have drained, so release the virtual desktop while logging and tasks still work.
+  adaptive_display::shutdown();
 
   task_pool.stop();
   task_pool.join();

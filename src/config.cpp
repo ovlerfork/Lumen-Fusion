@@ -783,6 +783,10 @@ namespace config {
     {},  // output_name
     "disabled"s,  // virtual_display
     "extend"s,  // virtual_display_layout
+    "remove"s,  // virtual_display_local_disconnect
+    "retain"s,  // virtual_display_headless_disconnect
+    "display"s,  // virtual_display_retention_power
+    "auto"s,  // virtual_display_local_override
 
     {
       video_t::dd_t::config_option_e::disabled,  // configuration_option
@@ -1840,7 +1844,11 @@ namespace config {
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);
     string_restricted_f(vars, "virtual_display", video.virtual_display, {"disabled"sv, "enabled"sv});
-    string_restricted_f(vars, "virtual_display_layout", video.virtual_display_layout, {"extend"sv, "mirror"sv, "system"sv, "primary"sv});
+    string_restricted_f(vars, "virtual_display_layout", video.virtual_display_layout, {"extend"sv, "mirror"sv, "system"sv, "primary"sv, "adaptive"sv});
+    string_restricted_f(vars, "virtual_display_local_disconnect", video.virtual_display_local_disconnect, {"remove"sv, "retain"sv});
+    string_restricted_f(vars, "virtual_display_headless_disconnect", video.virtual_display_headless_disconnect, {"retain"sv, "remove"sv});
+    string_restricted_f(vars, "virtual_display_retention_power", video.virtual_display_retention_power, {"display"sv, "system"sv, "none"sv});
+    string_restricted_f(vars, "virtual_display_local_override", video.virtual_display_local_override, {"auto"sv, "present"sv, "absent"sv});
 
     generic_f(vars, "dd_configuration_option", video.dd.configuration_option, dd::config_option_from_view);
     generic_f(vars, "dd_resolution_option", video.dd.resolution_option, dd::resolution_option_from_view);
