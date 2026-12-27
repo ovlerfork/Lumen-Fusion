@@ -1254,6 +1254,100 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### stream_mic
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Allows clients that support it, such as VoidLink, to send their microphone to the host. Sunshine plays the
+            audio into a virtual audio device, and applications record from that device.
+            <br>
+            <br>
+            Install [BlackHole](https://github.com/ExistentialAudio/BlackHole) 2ch, enable the microphone in the client,
+            and select **BlackHole 2ch** as the microphone in your applications. Without a virtual audio device, the
+            microphone stays off and the rest of the stream is not affected.
+            <br>
+            <br>
+            The client sends the audio to UDP port 48001 by default, which is [port](#port) + 12. [upnp](#upnp) also opens
+            this port. The audio is encrypted if the client supports it.
+            @note{This option is only supported on macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            stream_mic = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### mic_device
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The device that receives the client's microphone, given by its UID or name. The Web UI lists devices that have
+            both an output and an input. Applications must select the same device as their microphone.
+            <br>
+            <br>
+            Automatic selection uses BlackHole, VB-Cable, Soundflower, or Loopback, and never a physical output. If the
+            configured device is missing, Sunshine doesn't replace it with another one. If the device disappears during a
+            stream, playback continues when it returns.
+            @attention{Don't use the same device as [audio_sink](#audio_sink), because the client would hear itself.
+            Sunshine refuses this combination. Also avoid using it as the macOS output device, because applications would
+            then record all system audio together with the microphone.}
+            @warning{If you select a physical output here, the client's voice is played at the host.}
+            @note{This option is only supported on macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">Automatic selection of an installed virtual audio device.</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            mic_device = BlackHole 2ch
+            @endcode</td>
+    </tr>
+</table>
+
+### mic_volume
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Volume of the client's microphone in percent. Values above 100 amplify the audio and can cause clipping.
+            @note{This option is only supported on macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            100
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Range</td>
+        <td colspan="2">0-400</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            mic_volume = 150
+            @endcode</td>
+    </tr>
+</table>
+
 ### adapter_name
 
 <table>

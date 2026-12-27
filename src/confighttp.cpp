@@ -1659,6 +1659,7 @@ namespace confighttp {
    *
    * On success, `sinks` maps suggested `audio_sink` values to display names for detected devices.
    * On Windows, the same device IDs are also valid for `virtual_sink`. Other values can still be entered manually.
+   * On macOS, `mic_devices` maps suggested `mic_device` values to the names of devices with an output and an input.
    * An empty map means no devices were detected. When discovery fails, `status` is false and `sinks` is omitted.
    *
    * @api_examples{/api/audio-sinks|:| GET|:| null}
@@ -1674,6 +1675,16 @@ namespace confighttp {
     output_tree["status"] = sinks.has_value();
     if (sinks) {
       output_tree["sinks"] = *sinks;
+    }
+    if (const auto devices = platf::mic_output_devices(); !devices.empty()) {
+      auto &mic_devices = output_tree["mic_devices"];
+      mic_devices = nlohmann::json::object();
+      for (const auto &device : devices) {
+        // Applications can only record what is played if the device also has an input
+        if (device.has_output && device.has_input) {
+          mic_devices[device.uid] = device.name;
+        }
+      }
     }
     send_response(response, output_tree);
   }

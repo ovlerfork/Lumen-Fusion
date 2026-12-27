@@ -24,6 +24,7 @@ extern "C" {
 
 // local includes
 #include "client_extensions.h"
+#include "client_microphone.h"
 #include "config.h"
 #include "globals.h"
 #include "input.h"
@@ -904,6 +905,12 @@ namespace rtsp_stream {
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;
     uint32_t encryption_flags_requested = SS_ENC_CONTROL_V2;
 
+    if (client_mic::enabled()) {
+      // Clients without a microphone stream ignore this flag
+      encryption_flags_supported |= client_ext::SS_ENC_MICROPHONE;
+      encryption_flags_requested |= client_ext::SS_ENC_MICROPHONE;
+    }
+
     // Determine the encryption desired for this remote endpoint
     if (auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address()); encryption_mode != config::ENCRYPTION_MODE_NEVER) {
       // Advertise support for video encryption if it's not disabled
@@ -995,6 +1002,9 @@ namespace rtsp_stream {
       port = net::map_port(stream::VIDEO_STREAM_PORT);
     } else if (type == "control"sv) {
       port = net::map_port(stream::CONTROL_PORT);
+    } else if (type == "mic"sv && client_mic::available()) {
+      port = net::map_port(stream::MIC_STREAM_PORT);
+      session.setup_mic = true;
     } else {
       cmd_not_found(sock, session, std::move(req));
 
@@ -1287,6 +1297,11 @@ namespace rtsp_stream {
 
       respond(sock, session, &option, 403, "Forbidden", req->sequenceNumber, {});
       return;
+    }
+
+    if (session.setup_mic && encryption_mode == config::ENCRYPTION_MODE_MANDATORY && !(config.encryptionFlagsEnabled & client_ext::SS_ENC_MICROPHONE)) {
+      BOOST_LOG(warning) << "Client microphone is off for this session: the client can't comply with the mandatory encryption requirement"sv;
+      session.setup_mic = false;
     }
 
     auto stream_session = stream::session::alloc(config, session);

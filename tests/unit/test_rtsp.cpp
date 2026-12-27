@@ -25,8 +25,12 @@ extern "C" {
 
 // local includes
 #include <src/audio.h>
+#include <src/client_extensions.h>
+#include <src/client_microphone.h>
 #include <src/config.h>
+#include <src/network.h>
 #include <src/rtsp.h>
+#include <src/stream.h>
 #include <src/video.h>
 
 /**
@@ -90,6 +94,16 @@ namespace rtsp_stream {
    * @param req Request to handle.
    */
   void cmd_describe(rtsp_server_t *, boost::asio::ip::tcp::socket &sock, launch_session_t &session, msg_t &&req);
+
+  /**
+   * @brief Respond to SETUP for one of the media streams.
+   *
+   * @param server RTSP server, unused by the handler.
+   * @param sock Connected client socket.
+   * @param session Launch session.
+   * @param req Parsed SETUP request.
+   */
+  void cmd_setup(rtsp_server_t *server, boost::asio::ip::tcp::socket &sock, launch_session_t &session, msg_t &&req);
 
   /**
    * @brief Validate ANNOUNCE input before creating a stream.
@@ -285,5 +299,80 @@ TEST(RtspAnnounceTest, ValidatesH263PlusDimensionsAfterApplyingResolutionCap) {
     boost::asio::read(client, boost::asio::dynamic_buffer(response), read_error);
     ASSERT_EQ(read_error, boost::asio::error::eof);
     EXPECT_TRUE(response.starts_with(std::format("RTSP/1.0 {} ", test_case.status))) << response;
+  }
+}
+
+/**
+ * @brief Send a request to a handler over loopback.
+ *
+ * @param handler Handler under test.
+ * @param session Launch session.
+ * @param message Complete RTSP request.
+ * @return Complete response.
+ */
+static std::string exchange(void (*handler)(rtsp_stream::rtsp_server_t *, boost::asio::ip::tcp::socket &, rtsp_stream::launch_session_t &, rtsp_stream::msg_t &&), rtsp_stream::launch_session_t &session, std::string message) {
+  using boost::asio::ip::tcp;
+  boost::asio::io_context io;
+  tcp::acceptor acceptor {io, {boost::asio::ip::address_v4::loopback(), 0}};
+  tcp::socket client {io};
+  client.connect(acceptor.local_endpoint());
+  auto server_socket = acceptor.accept();
+
+  rtsp_stream::msg_t request {new RTSP_MESSAGE {}};
+  EXPECT_EQ(parseRtspMessage(request.get(), message.data(), static_cast<int>(message.size())), RTSP_ERROR_SUCCESS);
+  handler(nullptr, server_socket, session, std::move(request));
+  server_socket.shutdown(tcp::socket::shutdown_send);
+
+  std::string response;
+  boost::system::error_code read_error;
+  boost::asio::read(client, boost::asio::dynamic_buffer(response), read_error);
+  EXPECT_EQ(read_error, boost::asio::error::eof);
+  return response;
+}
+
+/**
+ * @brief The microphone is refused without failing the session when it is off, and otherwise gets its own port.
+ */
+TEST(RtspMicrophoneTest, SetupDependsOnSettingAndDevice) {
+  const auto restore = util::fail_guard([audio = config::audio] {
+    config::audio = audio;
+  });
+  const std::string request = "SETUP streamid=mic/0/0 RTSP/1.0\r\nCSeq: 6\r\n\r\n";
+
+  config::audio.stream_mic = false;
+  rtsp_stream::launch_session_t session {};
+  EXPECT_TRUE(exchange(&rtsp_stream::cmd_setup, session, request).starts_with("RTSP/1.0 404 "));
+  EXPECT_FALSE(session.setup_mic);
+
+  config::audio.stream_mic = true;
+  config::audio.mic_device = "a device that doesn't exist";
+  EXPECT_TRUE(exchange(&rtsp_stream::cmd_setup, session, request).starts_with("RTSP/1.0 404 "));
+  EXPECT_FALSE(session.setup_mic);
+
+  config::audio.mic_device.clear();
+  config::audio.sink.clear();
+  const bool available = client_mic::available();
+  const auto response = exchange(&rtsp_stream::cmd_setup, session, request);
+  EXPECT_EQ(session.setup_mic, available);
+  EXPECT_EQ(response.starts_with("RTSP/1.0 200 "), available);
+  EXPECT_EQ(response.contains(std::format("server_port={}\r\n", net::map_port(stream::MIC_STREAM_PORT))), available);
+}
+
+/**
+ * @brief Microphone encryption is offered and requested exactly when the microphone is enabled.
+ */
+TEST(RtspMicrophoneTest, DescribeOffersEncryption) {
+  const auto restore = util::fail_guard([audio = config::audio] {
+    config::audio = audio;
+  });
+  for (const bool enabled : {false, true}) {
+    config::audio.stream_mic = enabled;
+    rtsp_stream::launch_session_t session {};
+    const auto response = exchange(&rtsp_stream::cmd_describe, session, "DESCRIBE rtsp://localhost RTSP/1.0\r\nCSeq: 3\r\n\r\n");
+    for (const std::string name : {"a=x-ss-general.encryptionSupported:", "a=x-ss-general.encryptionRequested:"}) {
+      const auto offset = response.find(name);
+      ASSERT_NE(offset, std::string::npos);
+      EXPECT_EQ((std::stoul(response.substr(offset + name.size())) & client_ext::SS_ENC_MICROPHONE) != 0, client_mic::enabled());
+    }
   }
 }
