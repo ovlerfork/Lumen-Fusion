@@ -17,6 +17,7 @@
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/context_base.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -25,7 +26,9 @@
 #include <Simple-Web-Server/server_http.hpp>
 
 // local includes
+#include "client_extensions.h"
 #include "config.h"
+#include "direct_video.h"
 #include "display_device.h"
 #include "file_handler.h"
 #include "globals.h"
@@ -36,11 +39,13 @@
 #include "platform/common.h"
 #include "process.h"
 #include "rtsp.h"
+#include "stream.h"
 #include "string_hash.h"
 #include "system_tray.h"
 #include "utility.h"
 #include "uuid.h"
 #include "video.h"
+
 
 using namespace std::literals;
 
@@ -550,6 +555,17 @@ namespace nvhttp {
     return launch_session;
   }
 
+  bool claim_direct_video(const SimpleWeb::CaseInsensitiveMultimap &headers, rtsp_stream::launch_session_t &launch_session) {
+    const auto [first, last] = headers.equal_range(std::string {client_ext::DIRECT_VIDEO_TOKEN_HEADER});
+    if (first == last) {
+      return true;
+    }
+    if (std::next(first) == last) {
+      launch_session.video_channel = direct_video::claim(first->second);
+    }
+    return launch_session.video_channel != nullptr;
+  }
+
   /**
    * @brief Write a completed response to the client waiting for PIN approval.
    *
@@ -952,7 +968,8 @@ namespace nvhttp {
     BOOST_LOG(debug) << "DESTINATION :: "sv << request->path;
 
     for (auto &[name, val] : request->header) {
-      BOOST_LOG(debug) << name << " -- " << val;
+      const bool secret = boost::iequals(name, client_ext::DIRECT_VIDEO_TOKEN_HEADER);
+      BOOST_LOG(debug) << name << " -- " << (secret ? "[redacted]"s : val);
     }
 
     BOOST_LOG(debug) << " [--] "sv;
@@ -1428,6 +1445,13 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
+    if (!claim_direct_video(request->header, *launch_session)) {
+      tree.put("root.gamesession", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "The direct video token is invalid or expired");
+
+      return;
+    }
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1543,6 +1567,13 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
+    if (!claim_direct_video(request->header, *launch_session)) {
+      tree.put("root.resume", 0);
+      tree.put("root.<xmlattr>.status_code", 400);
+      tree.put("root.<xmlattr>.status_message", "The direct video token is invalid or expired");
+
+      return;
+    }
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at
@@ -1680,6 +1711,7 @@ namespace nvhttp {
    */
   std::pair<bool, std::string> get_client_status(const std::string_view cert_pem);
 
+
   void start() {
     platf::set_thread_name("nvhttp");
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -1815,8 +1847,10 @@ namespace nvhttp {
     std::jthread ssl {accept_and_run, &https_server};
     std::jthread tcp {accept_and_run, &http_server};
 
+
     // Wait for any event
     shutdown_event->view();
+
 
     https_server.stop();
     http_server.stop();

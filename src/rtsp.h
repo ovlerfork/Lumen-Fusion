@@ -13,6 +13,7 @@
 
 // local includes
 #include "crypto.h"
+#include "direct_video.h"
 #include "thread_safe.h"
 
 namespace rtsp_stream {
@@ -109,6 +110,7 @@ namespace rtsp_stream {
     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
+    std::shared_ptr<direct_video::channel_t> video_channel;  ///< Claimed channel that replaces the video UDP stream, or null.
   };
 
   /**

@@ -25,6 +25,10 @@
 // local includes
 #include "crypto.h"
 
+namespace rtsp_stream {
+  struct launch_session_t;
+}
+
 /**
  * @brief Contains all the functions and variables related to the nvhttp (GameStream) server.
  */
@@ -387,6 +391,15 @@ namespace nvhttp {
    * @return Moonlight codec capability bitmask for the currently probed encoders.
    */
   uint32_t get_codec_mode_flags();
+
+  /**
+   * @brief Bind the direct video channel named in a launch request to its session.
+   *
+   * @param headers HTTP headers of a request whose client certificate was verified.
+   * @param launch_session Session that receives the channel.
+   * @return False when the request names a channel that cannot be used. True without a channel when it names none.
+   */
+  bool claim_direct_video(const SimpleWeb::CaseInsensitiveMultimap &headers, rtsp_stream::launch_session_t &launch_session);
 
 #ifdef SUNSHINE_TESTS
   /**
