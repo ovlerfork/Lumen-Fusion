@@ -5,7 +5,9 @@
 #include "../tests_common.h"
 
 #include <src/client_extensions.h>
+#include <src/config.h>
 #include <src/platform/common.h>
+#include <utility>
 
 TEST(ClientExtensionsTest, RecognizesVoidLinkByExactName) {
   EXPECT_TRUE(client_ext::is_voidlink("VoidLink"));
@@ -19,5 +21,7 @@ TEST(ClientExtensionsTest, KeepsControllerModelFlagForOtherClients) {
 }
 
 TEST(ClientExtensionsTest, HidesControllerModelFlagFromVoidLink) {
+  const auto enabled = std::exchange(config::clipboard.enabled, false);
   EXPECT_EQ(client_ext::feature_flags(platf::platform_caps::pen_touch | platf::platform_caps::controller_model, "VoidLink"), 0x01U);
+  config::clipboard.enabled = enabled;
 }

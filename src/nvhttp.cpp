@@ -12,9 +12,12 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 // lib includes
 #include <boost/asio/ssl/context.hpp>
@@ -25,6 +28,7 @@
 #include <Simple-Web-Server/server_http.hpp>
 
 // local includes
+#include "clipboard/service.h"
 #include "config.h"
 #include "display_device.h"
 #include "file_handler.h"
@@ -61,6 +65,75 @@ namespace nvhttp {
   std::mutex &client_auth_mutex() {
     static std::mutex mutex;
     return mutex;
+  }
+
+  /**
+   * @brief Finds the verified client of an HTTPS request.
+   *
+   * Requests do not expose their TLS connection, so connections are identified by their two endpoints. Entries end with
+   * their connection.
+   */
+  class client_registry_t {
+  public:
+    /**
+     * @brief Remember the client of a connection.
+     *
+     * @param request First request object of the connection.
+     * @param client Verified client owned by the connection.
+     */
+    template<class Request>
+    void add(const Request &request, const std::shared_ptr<SunshineHTTPS::client_t> &client) {
+      std::lock_guard lock {mutex};
+      std::erase_if(clients, [](const auto &item) {
+        return item.second.expired();
+      });
+      clients.insert_or_assign({request.local_endpoint(), request.remote_endpoint()}, client);
+    }
+
+    /**
+     * @brief Look up the client that sent a request.
+     *
+     * @param request HTTPS request.
+     * @return Verified client, or `nullptr` when the connection was not verified.
+     */
+    template<class Request>
+    std::shared_ptr<SunshineHTTPS::client_t> find(const Request &request) {
+      std::lock_guard lock {mutex};
+      const auto it = clients.find({request.local_endpoint(), request.remote_endpoint()});
+      return it == clients.end() ? nullptr : it->second.lock();
+    }
+
+  private:
+    using endpoint_t = boost::asio::ip::tcp::endpoint;  ///< Address and port of one side of a connection.
+
+    std::mutex mutex;  ///< Protects the clients.
+    std::map<std::pair<endpoint_t, endpoint_t>, std::weak_ptr<SunshineHTTPS::client_t>> clients;  ///< Clients keyed by local and remote endpoint.
+  };
+
+  /**
+   * @brief Get the clients of all open HTTPS connections.
+   *
+   * @return Process-wide registry.
+   */
+  client_registry_t &verified_clients() {
+    static client_registry_t registry;
+    return registry;
+  }
+
+  /**
+   * @brief Read the certificate presented by a TLS client.
+   *
+   * @param ssl TLS connection after its handshake.
+   * @return Certificate, or an empty pointer.
+   */
+  crypto::x509_t get_peer_certificate(SSL *ssl) {
+    return crypto::x509_t {
+#if OPENSSL_VERSION_MAJOR >= 3
+      SSL_get1_peer_certificate(ssl)
+#else
+      SSL_get_peer_certificate(ssl)
+#endif
+    };
   }
 
   /**
@@ -115,11 +188,37 @@ namespace nvhttp {
         if (verify && !verify(session->connection->socket->native_handle())) {
           this->write(session, on_verify_failed);
         } else {
+          if (verify) {
+            remember_client(session);
+          }
           this->read(session);
         }
       } else if (this->on_error) {
         this->on_error(session->request, ec);
       }
+    }
+
+    /**
+     * @brief Associate a verified client with its connection.
+     *
+     * @param session First session of the connection.
+     */
+    static void remember_client(const std::shared_ptr<Session> &session) {
+      auto &socket = *session->connection->socket;
+      auto certificate = get_peer_certificate(socket.native_handle());
+      if (!certificate) {
+        return;
+      }
+
+      socket.client = std::make_shared<SunshineHTTPS::client_t>(
+        crypto::pem(certificate),
+        [connection = std::weak_ptr {session->connection}](long seconds) {
+          if (const auto alive = connection.lock()) {
+            alive->set_timeout(seconds);
+          }
+        }
+      );
+      verified_clients().add(*session->request, socket.client);
     }
 
     // This is Server<HTTPS>::accept() with SSL validation support added
@@ -477,6 +576,8 @@ namespace nvhttp {
     }
     return uuid;
   }
+
+  void identify_client(rtsp_stream::launch_session_t &launch_session, const req_https_t &request);
 
   /**
    * @brief Create launch session.
@@ -1428,6 +1529,7 @@ namespace nvhttp {
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
+    identify_client(*launch_session, request);
 
     if (rtsp_stream::session_count() == 0) {
       // The display should be restored in case something fails as there are no other sessions.
@@ -1543,6 +1645,7 @@ namespace nvhttp {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }
     const auto launch_session = make_launch_session(host_audio, args);
+    identify_client(*launch_session, request);
 
     if (no_active_sessions) {
       // We want to prepare display only if there are no active sessions at
@@ -1680,6 +1783,216 @@ namespace nvhttp {
    */
   std::pair<bool, std::string> get_client_status(const std::string_view cert_pem);
 
+  /**
+   * @brief Verify the certificate of a client that completed a TLS handshake.
+   *
+   * @param ssl TLS connection.
+   * @return Nonzero when the client is paired and enabled.
+   */
+  int verify_client(SSL *ssl) {
+    auto x509 = get_peer_certificate(ssl);
+    if (!x509) {
+      BOOST_LOG(info) << "unknown -- denied"sv;
+      return 0;
+    }
+
+    int verified = 0;
+
+    auto fg = util::fail_guard([&]() {
+      std::array<char, 256> subject_name;
+
+      X509_NAME_oneline(X509_get_subject_name(x509.get()), subject_name.data(), subject_name.size());
+
+      BOOST_LOG(debug) << subject_name.data() << " -- "sv << (verified ? "verified"sv : "denied"sv);
+    });
+
+    std::lock_guard lock {client_auth_mutex()};
+    auto err_str = verify_client_certificate(x509.get());
+    if (err_str) {
+      BOOST_LOG(warning) << "SSL Verification error :: "sv << err_str;
+
+      return verified;
+    }
+
+    // Check if this client is enabled
+    auto pem = crypto::pem(x509);
+    auto [enabled, client_name] = get_client_status(pem);
+    if (!enabled) {
+      BOOST_LOG(info) << "Client is disabled -- denied"sv;
+      return verified;
+    }
+
+    last_verified_client_cert = pem;
+    last_verified_client_name = client_name;
+    verified = 1;
+
+    return verified;
+  }
+
+  /**
+   * @brief Attach the client identity of the HTTPS connection to a launch session.
+   *
+   * @param launch_session Launch session created for the request.
+   * @param request Launch or resume request.
+   */
+  void identify_client(rtsp_stream::launch_session_t &launch_session, const req_https_t &request) {
+    const auto client = verified_clients().find(*request);
+    if (!client) {
+      return;
+    }
+    std::lock_guard lock {client_auth_mutex()};
+    launch_session.client_cert = client->certificate;
+    launch_session.client_name = get_client_status(client->certificate).second;
+  }
+
+  /**
+   * @brief Provides the clipboard service, or `nullptr` while clipboard synchronization is unavailable.
+   */
+  using clipboard_provider_t = std::function<clipboard::service_t *()>;
+
+  /**
+   * @brief Write a response to a clipboard request.
+   *
+   * @param response HTTP response object to populate.
+   * @param reply Status and JSON document.
+   */
+  void write_clipboard_reply(const resp_https_t &response, const clipboard::reply_t &reply) {
+    SimpleWeb::CaseInsensitiveMultimap headers {{"Cache-Control", "no-store"}};
+    if (!reply.body.empty()) {
+      headers.emplace("Content-Type", "application/json");
+    }
+    response->write(static_cast<SimpleWeb::StatusCode>(reply.status), reply.body, headers);
+  }
+
+  /**
+   * @brief Take the body of a request.
+   *
+   * @param request Request whose body has been received.
+   * @return Body bytes.
+   */
+  std::string read_body(const req_https_t &request) {
+    std::string body(request->content.size(), '\0');
+    request->content.read(body.data(), static_cast<std::streamsize>(body.size()));
+    return body;
+  }
+
+  /**
+   * @brief Get a request header.
+   *
+   * @param request HTTP request.
+   * @param name Header name.
+   * @return Header value, or an empty string when it is missing.
+   */
+  std::string get_header(const req_https_t &request, const std::string &name) {
+    const auto it = request->header.find(name);
+    return it == request->header.end() ? std::string {} : it->second;
+  }
+
+  /**
+   * @brief File download that is sent in blocks.
+   */
+  struct file_download_t {
+    resp_https_t response;  ///< HTTP response whose headers were written.
+    std::shared_ptr<SunshineHTTPS::client_t> client;  ///< Client that downloads the file.
+    clipboard::file_handle_t file;  ///< File being sent.
+    std::uint64_t remaining;  ///< Bytes that have not been sent.
+  };
+
+  /**
+   * @brief Send the next block of a file and continue when it was written.
+   *
+   * @param download Download to continue.
+   */
+  void send_file_block(const std::shared_ptr<file_download_t> &download) {
+    constexpr std::uint64_t block_size = 256 * 1024;
+    constexpr long stall_timeout = 60;
+
+    std::vector<char> block(static_cast<std::size_t>(std::min(download->remaining, block_size)));
+    if (!download->file.read_exact(block.data(), block.size())) {
+      // The promised length can no longer be met, so the client must see an aborted response
+      download->response->close_connection_after_response = true;
+      return;
+    }
+
+    download->response->write(block.data(), static_cast<std::streamsize>(block.size()));
+    download->remaining -= block.size();
+    if (download->remaining == 0) {
+      return;
+    }
+
+    // Large files may take longer than the server's limit for a whole response
+    download->client->set_timeout(stall_timeout);
+    download->response->send([download](const SimpleWeb::error_code &ec) {
+      if (!ec) {
+        send_file_block(download);
+      }
+    });
+  }
+
+  /**
+   * @brief Register the endpoints for large clipboard content and files.
+   *
+   * @param server HTTPS server that verifies client certificates.
+   * @param provider Clipboard service lookup.
+   */
+  void add_clipboard_routes(SimpleWeb::ServerBase<SunshineHTTPS> &server, const clipboard_provider_t &provider) {
+    // Each connection buffers one request body in memory
+    server.config.max_request_streambuf_size = clipboard::MAX_BLOB_SIZE + 64 * 1024;
+
+    using handler_t = std::function<void(clipboard::service_t &, const std::shared_ptr<SunshineHTTPS::client_t> &, const resp_https_t &, const req_https_t &)>;
+    const auto with_service = [provider](handler_t handler) {
+      return [provider, handler = std::move(handler)](const resp_https_t &response, const req_https_t &request) {
+        const auto service = provider();
+        const auto client = verified_clients().find(*request);
+        if (!service || !client) {
+          write_clipboard_reply(response, {403, R"({"error":"clipboard_sync_disabled"})"});
+          return;
+        }
+        handler(*service, client, response, request);
+      };
+    };
+
+    server.resource["^/api/v1/clipboard/blob$"]["POST"] = with_service([](auto &service, const auto &client, const auto &response, const auto &request) {
+      if (get_header(request, "Content-Length").empty()) {
+        write_clipboard_reply(response, {400, R"({"error":"bad_content_length"})"});
+        return;
+      }
+      write_clipboard_reply(response, service.upload_blob(client->certificate, get_header(request, "X-Clipboard-Mime"), read_body(request)));
+    });
+
+    server.resource["^/api/v1/clipboard/blob/([^/]{1,256})$"]["GET"] = with_service([](auto &service, const auto &client, const auto &response, const auto &request) {
+      clipboard::reply_t reply;
+      const auto blob = service.download_blob(client->certificate, request->path_match[1].str(), reply);
+      if (!blob) {
+        write_clipboard_reply(response, reply);
+        return;
+      }
+      response->write(blob->data, {{"Content-Type", blob->mime}, {"X-Content-Type-Options", "nosniff"}, {"Cache-Control", "no-store"}});
+    });
+
+    server.resource["^/api/v1/file-transfer/([^/]{1,256})/([0-9]{1,6})$"]["GET"] = with_service([](auto &service, const auto &client, const auto &response, const auto &request) {
+      clipboard::reply_t reply;
+      auto opened = service.download_file(client->certificate, request->path_match[1].str(), std::stoul(request->path_match[2].str()), reply);
+      if (!opened.file) {
+        write_clipboard_reply(response, reply);
+        return;
+      }
+      response->write({
+        {"Content-Length", std::to_string(opened.size)},
+        {"Content-Type", "application/octet-stream"},
+        {"X-Content-Type-Options", "nosniff"},
+        {"Cache-Control", "no-store"},
+      });
+      if (opened.size > 0) {
+        send_file_block(std::make_shared<file_download_t>(response, client, std::move(opened.file), opened.size));
+      }
+    });
+
+    server.resource["^/api/v1/file-transfer/chunk/([^/]{1,256})$"]["POST"] = with_service([](auto &service, const auto &client, const auto &response, const auto &request) {
+      write_clipboard_reply(response, service.upload_chunk(client->certificate, request->path_match[1].str(), get_header(request, "X-File-Transfer-Error"), read_body(request)));
+    });
+  }
+
   void start() {
     platf::set_thread_name("nvhttp");
     auto shutdown_event = mail::man->event<bool>(mail::shutdown);
@@ -1706,51 +2019,7 @@ namespace nvhttp {
     http_server_t http_server;
 
     // Verify certificates after establishing connection
-    https_server.verify = [](SSL *ssl) {
-      crypto::x509_t x509 {
-#if OPENSSL_VERSION_MAJOR >= 3
-        SSL_get1_peer_certificate(ssl)
-#else
-        SSL_get_peer_certificate(ssl)
-#endif
-      };
-      if (!x509) {
-        BOOST_LOG(info) << "unknown -- denied"sv;
-        return 0;
-      }
-
-      int verified = 0;
-
-      auto fg = util::fail_guard([&]() {
-        std::array<char, 256> subject_name;
-
-        X509_NAME_oneline(X509_get_subject_name(x509.get()), subject_name.data(), subject_name.size());
-
-        BOOST_LOG(debug) << subject_name.data() << " -- "sv << (verified ? "verified"sv : "denied"sv);
-      });
-
-      std::lock_guard lock {client_auth_mutex()};
-      auto err_str = verify_client_certificate(x509.get());
-      if (err_str) {
-        BOOST_LOG(warning) << "SSL Verification error :: "sv << err_str;
-
-        return verified;
-      }
-
-      // Check if this client is enabled
-      auto pem = crypto::pem(x509);
-      auto [enabled, client_name] = get_client_status(pem);
-      if (!enabled) {
-        BOOST_LOG(info) << "Client is disabled -- denied"sv;
-        return verified;
-      }
-
-      last_verified_client_cert = pem;
-      last_verified_client_name = client_name;
-      verified = 1;
-
-      return verified;
-    };
+    https_server.verify = verify_client;
 
     https_server.on_verify_failed = [](resp_https_t resp, req_https_t req) {
       pt::ptree tree;
@@ -1781,6 +2050,7 @@ namespace nvhttp {
       resume(host_audio, resp, req);
     };
     https_server.resource["^/cancel$"]["GET"] = cancel;
+    add_clipboard_routes(https_server, clipboard::instance);
 
     https_server.config.reuse_address = true;
     https_server.config.address = net::get_bind_address(address_family);
@@ -1907,6 +2177,24 @@ namespace nvhttp {
       auto server = std::make_unique<test_https_server_t>(certificate_file, private_key_file);
       server->resource["^/appasset$"]["GET"] = appasset;
       handler_scope = server->handler_runner;
+      return server;
+    }
+
+    std::unique_ptr<SimpleWeb::ServerBase<SunshineHTTPS>> make_clipboard_server(
+      const std::string &certificate_file,
+      const std::string &private_key_file,
+      clipboard::service_t *service
+    ) {
+      auto server = std::make_unique<SunshineHTTPSServer>(certificate_file, private_key_file);
+      server->verify = verify_client;
+      server->on_verify_failed = [](resp_https_t response, req_https_t) {
+        response->write(SimpleWeb::StatusCode::client_error_unauthorized);
+        response->close_connection_after_response = true;
+      };
+      server->default_resource["GET"] = not_found<SunshineHTTPS>;
+      add_clipboard_routes(*server, [service] {
+        return service;
+      });
       return server;
     }
 
