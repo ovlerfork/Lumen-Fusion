@@ -23,6 +23,8 @@
 // local includes
 #include <src/config.h>
 #include <src/network.h>
+#include <src/rtsp.h>
+#include <src/stream.h>
 #include <src/utility.h>
 
 namespace stream {
@@ -30,6 +32,7 @@ namespace stream {
   std::optional<std::pair<std::uint16_t, std::string_view>> parse_control_packet(const ENetPacket &packet);
   bool test_receive_ping_endpoints(bool session_id_pings);
   std::optional<std::pair<std::uint32_t, std::uint32_t>> test_accepted_peer_timeout();
+  std::vector<std::optional<int>> test_raise_bitrate(const std::vector<std::pair<std::string, bool>> &sessions, std::string_view cert, int total_kbps, bool &found);
 
   namespace fec {
     /**
@@ -173,4 +176,48 @@ TEST(ControlPacketTests, AcceptsTypeAndPayload) {
   ASSERT_TRUE(message);
   EXPECT_EQ(message->first, 0x0206);
   EXPECT_EQ(message->second, "abc");
+}
+
+TEST(StreamBitrateTests, DerivesTheVideoBitrateFromTheTotal) {
+  audio::config_t audio {};
+  audio.channels = 2;
+  // 20000 less 20 % for error correction, 192 for audio and 500 for overhead
+  EXPECT_EQ(stream::video_bitrate(20000, audio, 20), 15308);
+  audio.flags[audio::config_t::HIGH_QUALITY] = true;
+  EXPECT_EQ(stream::video_bitrate(20000, audio, 20), 14988);
+  // The deductions are capped, so that a low bitrate isn't used up by them.
+  EXPECT_EQ(stream::video_bitrate(1000, audio, 0), 720);
+}
+
+TEST(StreamBitrateTests, OnlyTheRunningSessionOfTheClientReceivesTheRequest) {
+  bool found = false;
+  const std::vector<std::pair<std::string, bool>> sessions {{"cert A", true}, {"cert B", true}, {"cert B", false}};
+  const auto expected = stream::video_bitrate(20000, [] {
+    audio::config_t audio {};
+    audio.channels = 2;
+    return audio;
+  }(),
+                                              config::stream.fec_percentage);
+
+  EXPECT_EQ(stream::test_raise_bitrate(sessions, "cert B", 20000, found), (std::vector<std::optional<int>> {std::nullopt, expected, std::nullopt}));
+  EXPECT_TRUE(found);
+
+  EXPECT_EQ(stream::test_raise_bitrate(sessions, "cert C", 20000, found), std::vector<std::optional<int>>(3));
+  EXPECT_FALSE(found);
+}
+
+TEST(StreamBitrateTests, NeverMatchesWithoutACertificate) {
+  bool found = true;
+  EXPECT_EQ(stream::test_raise_bitrate({{"", true}}, "", 20000, found), std::vector<std::optional<int>>(1));
+  EXPECT_FALSE(found);
+}
+
+TEST(StreamBitrateTests, KeepsAUsableBitrateForTinyRequests) {
+  bool found = false;
+  EXPECT_EQ(stream::test_raise_bitrate({{"cert", true}}, "cert", 1, found), std::vector<std::optional<int>> {100});
+  EXPECT_TRUE(found);
+}
+
+TEST(StreamBitrateTests, RequestWithoutAnyStreamFindsNothing) {
+  EXPECT_FALSE(stream::session::request_bitrate("cert", 20000));
 }

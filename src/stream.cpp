@@ -29,6 +29,7 @@
 #include "clipboard/service.h"
 #include "config.h"
 #include "display_device.h"
+#include "display_selection.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -535,6 +536,7 @@ namespace stream {
       std::uint64_t gcm_iv_counter;  ///< Counter incorporated into video AES-GCM initialization vectors.
 
       safe::mail_raw_t::event_t<bool> idr_events;  ///< Event requesting an instantaneous decoder refresh frame.
+      safe::mail_raw_t::event_t<int> bitrate_events;  ///< Event carrying a video bitrate requested during the stream.
       safe::mail_raw_t::event_t<std::pair<int64_t, int64_t>> invalidate_ref_frames_events;  ///< Event carrying the reference-frame range to invalidate.
 
       std::unique_ptr<platf::deinit_t> qos;  ///< Lifetime guard for video-socket QoS configuration.
@@ -1655,6 +1657,40 @@ namespace stream {
   }
 
 #ifdef SUNSHINE_TESTS
+  bool raise_bitrate(const std::vector<session_t *> &sessions, std::string_view cert, int total_kbps);
+
+  /**
+   * @brief Pass a bitrate request to a set of sessions and read what each encoder would receive.
+   *
+   * @param sessions Certificate of each session and whether it is running.
+   * @param cert Certificate that authenticated the request.
+   * @param total_kbps Requested total bitrate in kilobits per second.
+   * @param found Receives whether a session matched.
+   * @return Video bitrate raised for each session, or no value.
+   */
+  std::vector<std::optional<int>> test_raise_bitrate(const std::vector<std::pair<std::string, bool>> &sessions, std::string_view cert, int total_kbps, bool &found) {
+    std::vector<std::unique_ptr<session_t>> owners;
+    std::vector<session_t *> registered;
+    for (const auto &[session_cert, running] : sessions) {
+      auto session = std::make_unique<session_t>();
+      session->mail = std::make_shared<safe::mail_raw_t>();
+      session->config.audio.channels = 2;
+      session->client_cert = session_cert;
+      session->state = running ? session::state_e::RUNNING : session::state_e::STOPPING;
+      session->video.bitrate_events = session->mail->event<int>(mail::bitrate);
+      registered.push_back(session.get());
+      owners.push_back(std::move(session));
+    }
+
+    found = raise_bitrate(registered, cert, total_kbps);
+
+    std::vector<std::optional<int>> raised;
+    for (const auto &session : owners) {
+      raised.push_back(session->video.bitrate_events->try_pop());
+    }
+    return raised;
+  }
+
   /**
    * @brief Exercise production ping routing with concurrent loopback audio and video receives.
    * @param session_id_pings Use session-ID pings instead of legacy address-based pings.
@@ -2470,8 +2506,68 @@ namespace stream {
     audio::capture(session->mail, session->config.audio, session);
   }
 
+  int video_bitrate(std::int64_t total_kbps, const audio::config_t &audio, int fec_percentage) {
+    // If the FEC percentage isn't too high, adjust the configured bitrate to ensure video
+    // traffic doesn't exceed the user's selected bitrate when the FEC shards are included.
+    if (fec_percentage <= 80) {
+      total_kbps /= 100.f / (100 - fec_percentage);
+    }
+
+    // Adjust the bitrate to account for audio traffic bandwidth usage (capped at 20% reduction).
+    // The bitrate per channel is 256 Kbps for high quality mode and 96 Kbps for normal quality.
+    const std::int64_t audio_kbps = (audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * audio.channels;
+    total_kbps -= std::min(audio_kbps, total_kbps / 5);
+
+    // Reduce it by another 500Kbps to account for A/V packet overhead and control data
+    // traffic (capped at 10% reduction).
+    total_kbps -= std::min<std::int64_t>(500, total_kbps / 10);
+    return static_cast<int>(total_kbps);
+  }
+
+  /**
+   * @brief Pass a bitrate request to the sessions of one client.
+   *
+   * @param sessions Registered sessions; the caller holds their lock.
+   * @param cert PEM certificate that authenticated the request.
+   * @param total_kbps Total stream bitrate in kilobits per second.
+   * @return False when none of the running sessions belongs to the client.
+   */
+  bool raise_bitrate(const std::vector<session_t *> &sessions, std::string_view cert, int total_kbps) {
+    // Certificates identify clients; without one there is nothing to match.
+    if (cert.empty()) {
+      return false;
+    }
+
+    // A few Kbps would leave no usable picture, and zero is not a rate at all.
+    constexpr int min_video_kbps = 100;
+
+    bool found = false;
+    for (auto *session : sessions) {
+      if (session->client_cert != cert || session->state.load(std::memory_order_acquire) != session::state_e::RUNNING) {
+        continue;
+      }
+
+      const auto target = std::max(min_video_kbps, video_bitrate(total_kbps, session->config.audio, config::stream.fec_percentage));
+      BOOST_LOG(debug) << "Client requested "sv << total_kbps << " Kbps in total, "sv << target << " Kbps for video"sv;
+      session->video.bitrate_events->raise(target);
+      found = true;
+    }
+    return found;
+  }
+
   namespace session {
     std::atomic_uint running_sessions;  ///< Running sessions.
+
+    bool request_bitrate(std::string_view cert, int total_kbps) {
+      // Without a stream there is no broadcast context, and creating one would open the stream ports.
+      auto ref = broadcast.try_ref();
+      if (!ref) {
+        return false;
+      }
+
+      auto lg = ref->control_server._sessions.lock();
+      return raise_bitrate(*ref->control_server._sessions, cert, total_kbps);
+    }
 
     /**
      * @brief Platform handle returned from stream setup.
@@ -2558,6 +2654,7 @@ namespace stream {
         if (revert_display_config) {
           display_device::revert_configuration();
         }
+        display_selection::release();
 
         display_device::release_virtual_display();
         platf::streaming_will_stop();
@@ -2649,6 +2746,7 @@ namespace stream {
       session->control.clipboard_supported = config.controlProtocolType == 13 && client_ext::is_voidlink(launch_session.requested_client_name) && clipboard::available();
 
       session->video.idr_events = mail->event<bool>(mail::idr);
+      session->video.bitrate_events = mail->event<int>(mail::bitrate);
       session->video.invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
       session->video.lowseq = 0;
       session->video.ping_payload = launch_session.av_ping_payload;

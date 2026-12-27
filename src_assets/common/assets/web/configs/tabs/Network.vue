@@ -154,6 +154,14 @@ const effectivePort = computed(() => Number(config.value?.port ?? defaultMoonlig
       <div class="form-text">{{ $t('config.external_ip_desc') }}</div>
     </div>
 
+    <!-- VoidLink Display Settings -->
+    <Checkbox class="mb-3"
+              id="voidlink_display_settings"
+              locale-prefix="config"
+              v-model="config.voidlink_display_settings"
+              default="true"
+    ></Checkbox>
+
     <!-- LAN Encryption Mode -->
     <div class="mb-3">
       <label for="lan_encryption_mode" class="form-label">{{ $t('config.lan_encryption_mode') }}</label>

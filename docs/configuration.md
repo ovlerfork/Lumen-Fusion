@@ -2553,6 +2553,36 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### voidlink_display_settings
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Let paired VoidLink clients choose which display to stream, and whether it becomes the main display.
+            The choice applies to that stream only and does not change the other settings.
+            <br><br>
+            VoidLink offers these settings only to hosts that identify as Foundation Sunshine. When this option is
+            enabled, Sunshine reports a matching version to VoidLink clients that are already paired, and to no other
+            client.
+            @note{On macOS the other displays always stay on. "Only this display" makes the chosen display the main
+            display.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            voidlink_display_settings = enabled
+            @endcode</td>
+    </tr>
+</table>
+
 ### lan_encryption_mode
 
 <table>

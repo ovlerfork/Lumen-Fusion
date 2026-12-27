@@ -94,6 +94,7 @@
       "csrf_allowed_origins": "",
       "web_ui_base_path": "",
       "external_ip": "",
+      "voidlink_display_settings": "enabled",
       "lan_encryption_mode": 0,
       "wan_encryption_mode": 1,
       "ping_timeout": 10000,

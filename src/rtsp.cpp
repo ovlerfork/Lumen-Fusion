@@ -28,6 +28,7 @@ extern "C" {
 #include "client_microphone.h"
 #include "config.h"
 #include "display_device.h"
+#include "display_selection.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -591,6 +592,16 @@ namespace rtsp_stream {
     }
 
     /**
+     * @brief Check whether a launch waits for its stream.
+     *
+     * @return True while a launch is pending.
+     */
+    bool launch_pending() {
+      std::lock_guard lock(pending_mutex);
+      return pending_launch != nullptr;
+    }
+
+    /**
      * @brief Drop a pending launch and release what it prepared, unless its stream already started.
      *
      * @param expected Launch to drop, or null to drop any.
@@ -608,6 +619,7 @@ namespace rtsp_stream {
 
       if (!discarded->claimed.exchange(true)) {
         adaptive_display::abort(discarded->desktop);
+        display_selection::abandon(discarded->id);
         if (session_count() == 0) {
           display_device::release_virtual_display(discarded->id);
         }
@@ -711,6 +723,10 @@ namespace rtsp_stream {
         } else {
           adaptive_display::abort(launch.desktop);
         }
+        display_selection::abandon(launch.id);
+        if (session_count() == 0) {
+          display_device::release_virtual_display(launch.id);
+        }
       });
 
       // Hold the lock from the last admission check until the session runs, so that a cancellation
@@ -773,6 +789,10 @@ namespace rtsp_stream {
    */
   bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session) {
     return server.session_raise(std::move(launch_session));
+  }
+
+  bool launch_pending() {
+    return server.launch_pending();
   }
 
   void launch_session_clear(uint32_t launch_session_id) {
@@ -1300,20 +1320,7 @@ namespace rtsp_stream {
     if (configuredBitrateKbps) {
       BOOST_LOG(debug) << "Client configured bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
 
-      // If the FEC percentage isn't too high, adjust the configured bitrate to ensure video
-      // traffic doesn't exceed the user's selected bitrate when the FEC shards are included.
-      if (config::stream.fec_percentage <= 80) {
-        configuredBitrateKbps /= 100.f / (100 - config::stream.fec_percentage);
-      }
-
-      // Adjust the bitrate to account for audio traffic bandwidth usage (capped at 20% reduction).
-      // The bitrate per channel is 256 Kbps for high quality mode and 96 Kbps for normal quality.
-      auto audioBitrateAdjustment = (config.audio.flags[audio::config_t::HIGH_QUALITY] ? 256 : 96) * config.audio.channels;
-      configuredBitrateKbps -= std::min((std::int64_t) audioBitrateAdjustment, configuredBitrateKbps / 5);
-
-      // Reduce it by another 500Kbps to account for A/V packet overhead and control data
-      // traffic (capped at 10% reduction).
-      configuredBitrateKbps -= std::min((std::int64_t) 500, configuredBitrateKbps / 10);
+      configuredBitrateKbps = stream::video_bitrate(configuredBitrateKbps, config.audio, config::stream.fec_percentage);
 
       BOOST_LOG(debug) << "Final adjusted video encoding bitrate is "sv << configuredBitrateKbps << " Kbps"sv;
       config.monitor.bitrate = (int) configuredBitrateKbps;
@@ -1366,6 +1373,7 @@ namespace rtsp_stream {
       BOOST_LOG(warning) << "Client microphone is off for this session: the client can't comply with the mandatory encryption requirement"sv;
       session.setup_mic = false;
     }
+    config.monitor.output_name = session.output_name;
 
     auto stream_session = stream::session::alloc(config, session);
     if (!rtsp_server->start_session(stream_session, session, sock.remote_endpoint().address().to_string())) {
@@ -1374,6 +1382,7 @@ namespace rtsp_stream {
       respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
       return;
     }
+    display_selection::claim(session.id);
 
     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
   }

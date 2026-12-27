@@ -980,13 +980,15 @@ namespace display_device {
     std::uint32_t virtual_display_owner {};  ///< Launch session that created the virtual display, or 0.
   }  // namespace
 
-  std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id) {
+  std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id, std::string layout) {
     if (adaptive_display::enabled()) {
       return adaptive_display::resize(width, height, fps);
     }
 
     // Without a managed desktop there is no topology to adapt to.
-    const auto layout {config::video.virtual_display_layout == "adaptive" ? "extend"s : config::video.virtual_display_layout};
+    if (layout.empty()) {
+      layout = config::video.virtual_display_layout == "adaptive" ? "extend"s : config::video.virtual_display_layout;
+    }
     std::lock_guard lock {virtual_display_mutex};
     const auto display_id {platf::virtual_display::ensure(width, height, fps, layout)};
     if (!display_id) {
@@ -1020,7 +1022,7 @@ namespace display_device {
     platf::virtual_display::destroy();
   }
 #else
-  std::uint32_t ensure_virtual_display(int, int, int, std::uint32_t) {
+  std::uint32_t ensure_virtual_display(int, int, int, std::uint32_t, std::string) {
     return 0;
   }
 
@@ -1137,12 +1139,13 @@ namespace display_device {
 
   std::variant<failed_to_parse_tag_t, configuration_disabled_tag_t, SingleDisplayConfiguration> parse_configuration(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
     const auto device_prep {parse_device_prep_option(video_config)};
-    if (!device_prep) {
+    // A virtual display already has the client's mode, and the settings are meant for physical ones.
+    if (!device_prep || session.virtual_display) {
       return configuration_disabled_tag_t {};
     }
 
     SingleDisplayConfiguration config;
-    config.m_device_id = video_config.output_name;
+    config.m_device_id = session.output_name.empty() ? video_config.output_name : session.output_name;
     config.m_device_prep = *device_prep;
 
     const auto hdr_state {parse_hdr_option(video_config, session)};

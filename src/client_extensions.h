@@ -6,6 +6,8 @@
 
 // standard includes
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +23,7 @@ namespace client_ext {
   constexpr std::uint16_t MSG_DS5_HAPTICS_PCM = 0x550A;  ///< DualSense haptics PCM, host to client.
 
   constexpr std::uint32_t SS_ENC_MICROPHONE = 0x08;  ///< Encryption flag for the client microphone stream.
+  constexpr int MAX_BITRATE_KBPS = 800000;  ///< Highest total bitrate accepted from a live bitrate request.
 
   /**
    * @brief Check whether a launch request came from VoidLink.
@@ -31,6 +34,36 @@ namespace client_ext {
    * @return True when the client identifies itself as VoidLink.
    */
   bool is_voidlink(std::string_view requested_client_name);
+
+  /**
+   * @brief Check whether an HTTP request came from VoidLink.
+   *
+   * VoidLink's `/serverinfo` and `/displays` requests carry no client name, only the User-Agent that
+   * the system derives from the app name. Like the name, it is not an authentication.
+   *
+   * @param user_agent Value of the User-Agent header.
+   * @return True when the client identifies itself as VoidLink.
+   */
+  bool is_voidlink_user_agent(std::string_view user_agent);
+
+  /**
+   * @brief Build the `SunshineVersion` value that makes VoidLink offer its host display settings.
+   *
+   * VoidLink enables them only for versions that end like those of Foundation Sunshine.
+   *
+   * @param product Name and version of this host.
+   * @return Product string with the expected suffix.
+   */
+  std::string foundation_version(std::string_view product);
+
+  /**
+   * @brief Parse the `bitrate` argument of a live bitrate request.
+   *
+   * @param value Untrusted argument value.
+   * @return Total stream bitrate in Kbps, or no value when it is not a decimal number from 1 to
+   *         @ref MAX_BITRATE_KBPS.
+   */
+  std::optional<int> parse_bitrate(std::string_view value);
 
   /**
    * @brief Compose the feature flags advertised in the RTSP DESCRIBE response.

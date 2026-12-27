@@ -736,6 +736,23 @@ namespace safe {
       return ptr_t {this};
     }
 
+    /**
+     * @brief Return a shared reference only if the protected object already exists.
+     *
+     * @return Reference handle that keeps the protected object alive, or an empty handle when nobody uses it.
+     */
+    [[nodiscard]] ptr_t try_ref() {
+      std::lock_guard lg {_lock};
+
+      if (!_count) {
+        return ptr_t {nullptr};
+      }
+
+      ++_count;
+
+      return ptr_t {this};
+    }
+
   private:
     construct_f _construct;
     destruct_f _destruct;

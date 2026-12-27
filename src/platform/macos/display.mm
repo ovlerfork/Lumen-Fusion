@@ -590,7 +590,11 @@ namespace platf {
 
     // A virtual display is awake by itself. Waking the local displays would change the topology that
     // its layout was chosen for.
-    const CGDirectDisplayID virtual_target {virtual_display::target_id()};
+    CGDirectDisplayID virtual_target {virtual_display::target_id()};
+    if (virtual_target && !config.output_name.empty() && parse_display_id(display_name) != virtual_target) {
+      // The client selected a physical display for this session.
+      virtual_target = 0;
+    }
     if (!virtual_target) {
       BOOST_LOG(debug) << "Waking display for capture selector ["sv << display_name << ']';
       if (!display_device::wake_display(display_name, 1s)) {

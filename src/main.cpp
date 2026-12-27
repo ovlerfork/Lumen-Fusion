@@ -36,6 +36,7 @@
 #include "adaptive_display.h"
 #include "confighttp.h"
 #include "display_device.h"
+#include "display_selection.h"
 #include "entry_handler.h"
 #include "globals.h"
 #include "httpcommon.h"
@@ -321,6 +322,7 @@ int main(int argc, char *argv[]) {
   if (!display_device_deinit_guard) {
     BOOST_LOG(error) << "Display device session failed to initialize"sv;
   }
+  display_selection::set_virtual_display_provider(display_selection::make_host_virtual_display_provider());
 
 #ifdef _WIN32
   // Modify relevant NVIDIA control panel settings if the system has corresponding gpu

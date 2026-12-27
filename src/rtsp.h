@@ -14,6 +14,7 @@
 // local includes
 #include "adaptive_display.h"
 #include "crypto.h"
+#include "display_selection.h"
 #include "thread_safe.h"
 
 namespace rtsp_stream {
@@ -108,6 +109,9 @@ namespace rtsp_stream {
     bool enable_sops;  ///< Whether sequence output protection is requested.
     std::string client_name;  ///< Friendly client name from initial pairing.
     std::string requested_client_name;  ///< Client-chosen `clientname` launch argument; not authenticated.
+    display_selection::request_t display_request;  ///< Display the client asked for.
+    std::string output_name;  ///< Output selector for this session only, or empty to use the configured output.
+    bool virtual_display {false};  ///< Whether `output_name` is a virtual display created for this session.
 
     std::optional<crypto::cipher::gcm_t> rtsp_cipher;  ///< AES-GCM cipher used once encrypted RTSP is negotiated.
     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
@@ -123,6 +127,13 @@ namespace rtsp_stream {
    *         keeps the ownership of the session's virtual desktop.
    */
   bool launch_session_raise(std::shared_ptr<launch_session_t> launch_session);
+
+  /**
+   * @brief Check whether a queued launch still waits for its RTSP client.
+   *
+   * @return True while a launch is pending.
+   */
+  bool launch_pending();
 
   /**
    * @brief Clear state for the specified launch session.

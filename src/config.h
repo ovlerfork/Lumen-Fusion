@@ -307,6 +307,8 @@ namespace config {
     std::string file_state;  ///< Path to the persisted Sunshine state file.
 
     std::string external_ip;  ///< External address advertised to clients when configured.
+
+    bool voidlink_display_settings;  ///< Identify as a Foundation Sunshine host to VoidLink, so that it offers its display settings.
   };
 
   /**

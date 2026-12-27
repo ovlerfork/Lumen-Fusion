@@ -11,6 +11,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -22,16 +23,210 @@
 
 // ffmpeg includes
 extern "C" {
+#include <libavcodec/avcodec.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libavutil/pixfmt.h>
 }
 
 // local includes
 #include <src/config.h>
 #include <src/platform/common.h>
+#include <src/utility.h>
 #include <src/video.h>
 
 using namespace std::literals;
+
+namespace {
+  /**
+   * @brief Encoder that records the bitrates it is given.
+   */
+  struct bitrate_encoder_t: video::encode_session_t {
+    int convert(platf::img_t &) override {
+      return 0;
+    }
+
+    void request_idr_frame() override {
+    }
+
+    void request_normal_frame() override {
+    }
+
+    void invalidate_ref_frames(int64_t, int64_t) override {
+    }
+
+    bool set_bitrate(int bitrate_kbps) override {
+      requests.push_back(bitrate_kbps);
+      return accept;
+    }
+
+    std::vector<int> requests;  ///< Bitrates in the order they arrived.
+    bool accept = true;  ///< Whether changes succeed.
+  };
+
+  /**
+   * @brief Fixture for bitrate requests during a stream.
+   */
+  struct BitrateRequestTest: BaseTest {
+    void SetUp() override {
+      BaseTest::SetUp();
+      original_max_bitrate = config::video.max_bitrate;
+      config::video.max_bitrate = 0;
+      config.bitrate = 10000;
+    }
+
+    void TearDown() override {
+      config::video.max_bitrate = original_max_bitrate;
+      BaseTest::TearDown();
+    }
+
+    /**
+     * @brief Request a bitrate the way the HTTP handler does, and let the encode thread see it.
+     *
+     * @param bitrate_kbps Requested video bitrate.
+     */
+    void request(int bitrate_kbps) {
+      events->raise(bitrate_kbps);
+      video::apply_bitrate_request(encoder, config, events);
+    }
+
+    safe::mail_t mail = std::make_shared<safe::mail_raw_t>();  ///< Mail system of the session.
+    safe::mail_raw_t::event_t<int> events = mail->event<int>("bitrate"sv);  ///< Bitrate requests.
+    bitrate_encoder_t encoder;  ///< Encoder under control.
+    video::config_t config {};  ///< Stream configuration.
+    int original_max_bitrate = 0;  ///< Configured ceiling before the test.
+  };
+}  // namespace
+
+TEST_F(BitrateRequestTest, ChangesTheEncoderAndTheConfigurationForRebuilds) {
+  request(5000);
+  EXPECT_EQ(encoder.requests, std::vector {5000});
+  EXPECT_EQ(config.bitrate, 5000);
+}
+
+TEST_F(BitrateRequestTest, DoesNothingWithoutARequestOrAChange) {
+  video::apply_bitrate_request(encoder, config, events);
+  request(10000);
+  request(0);
+  EXPECT_TRUE(encoder.requests.empty());
+  EXPECT_EQ(config.bitrate, 10000);
+}
+
+TEST_F(BitrateRequestTest, HonorsTheConfiguredCeiling) {
+  config::video.max_bitrate = 8000;
+  // Both the old and the new value exceed the ceiling, so the encoder already runs at it.
+  request(20000);
+  EXPECT_TRUE(encoder.requests.empty());
+  request(4000);
+  request(9000);
+  EXPECT_EQ(encoder.requests, (std::vector {4000, 8000}));
+}
+
+TEST_F(BitrateRequestTest, OnlyTheLatestOfSeveralRequestsCounts) {
+  events->raise(3000);
+  events->raise(7000);
+  video::apply_bitrate_request(encoder, config, events);
+  video::apply_bitrate_request(encoder, config, events);
+  EXPECT_EQ(encoder.requests, std::vector {7000});
+}
+
+TEST_F(BitrateRequestTest, KeepsTheValueForARebuildWhenTheEncoderRefuses) {
+  encoder.accept = false;
+  request(5000);
+  request(5000);
+  EXPECT_EQ(encoder.requests, std::vector {5000});
+  EXPECT_EQ(config.bitrate, 5000);
+}
+
+/**
+ * @brief FFmpeg's software H.264 encoder follows a bitrate change while it runs.
+ */
+TEST(AvcodecBitrateTest, SoftwareH264OutputFollowsTheChange) {
+  const auto *codec = avcodec_find_encoder_by_name("libx264");
+  if (!codec) {
+    GTEST_SKIP() << "FFmpeg was built without libx264";
+  }
+  constexpr int width = 640;
+  constexpr int height = 360;
+  constexpr int fps = 60;
+
+  auto *ctx = avcodec_alloc_context3(codec);
+  auto *frame = av_frame_alloc();
+  auto *packet = av_packet_alloc();
+  auto cleanup = util::fail_guard([&]() {
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&ctx);
+  });
+  ctx->width = width;
+  ctx->height = height;
+  ctx->time_base = {1, fps};
+  ctx->framerate = {fps, 1};
+  ctx->pix_fmt = AV_PIX_FMT_YUV420P;
+  ctx->max_b_frames = 0;
+  ctx->gop_size = 1 << 20;
+  ctx->bit_rate = ctx->rc_max_rate = ctx->rc_min_rate = 6000000;
+  ctx->rc_buffer_size = 6000000 / fps;
+  av_opt_set(ctx->priv_data, "preset", "superfast", 0);
+  av_opt_set(ctx->priv_data, "tune", "zerolatency", 0);
+  ASSERT_EQ(avcodec_open2(ctx, codec, nullptr), 0);
+
+  frame->format = ctx->pix_fmt;
+  frame->width = width;
+  frame->height = height;
+  ASSERT_EQ(av_frame_get_buffer(frame, 0), 0);
+
+  std::mt19937 random {1};
+  std::int64_t pts = 0;
+  // Encode two seconds and measure the second one.
+  const auto measure_kbps = [&]() {
+    double bits = 0;
+    for (int i = 0; i < 2 * fps; ++i) {
+      EXPECT_EQ(av_frame_make_writable(frame), 0);
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          frame->data[0][y * frame->linesize[0] + x] = static_cast<std::uint8_t>(64 + (x + y + pts * 8) % 96 + random() % 48);
+        }
+      }
+      for (int plane = 1; plane < 3; ++plane) {
+        std::fill_n(frame->data[plane], frame->linesize[plane] * height / 2, 128);
+      }
+      frame->pts = pts++;
+      EXPECT_EQ(avcodec_send_frame(ctx, frame), 0);
+      while (avcodec_receive_packet(ctx, packet) == 0) {
+        bits += i >= fps ? packet->size * 8.0 : 0.0;
+        av_packet_unref(packet);
+      }
+    }
+    return bits / 1000;
+  };
+
+  EXPECT_NEAR(measure_kbps(), 6000, 1500);
+  ASSERT_TRUE(video::set_avcodec_bitrate(*ctx, 1500));
+  EXPECT_EQ(ctx->rc_buffer_size, 1500000 / fps);
+  EXPECT_NEAR(measure_kbps(), 1500, 400);
+  EXPECT_FALSE(video::set_avcodec_bitrate(*ctx, 0));
+}
+
+/**
+ * @brief Encoders that read their bitrate only once report that they can't change it.
+ */
+TEST(AvcodecBitrateTest, OtherEncodersReportThatTheyCannotChange) {
+  int checked = 0;
+  for (const auto *name : {"h264_videotoolbox", "hevc_videotoolbox", "libx265"}) {
+    if (const auto *codec = avcodec_find_encoder_by_name(name)) {
+      auto *ctx = avcodec_alloc_context3(codec);
+      ctx->rc_max_rate = ctx->bit_rate = 6000000;
+      EXPECT_FALSE(video::set_avcodec_bitrate(*ctx, 1500)) << name;
+      EXPECT_EQ(ctx->bit_rate, 6000000) << name;
+      avcodec_free_context(&ctx);
+      ++checked;
+    }
+  }
+  if (!checked) {
+    GTEST_SKIP() << "FFmpeg has none of these encoders";
+  }
+}
 
 /**
  * @brief Packet replacement rules retain the original non-owning byte views.

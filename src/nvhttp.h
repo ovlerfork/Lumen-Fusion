@@ -409,17 +409,19 @@ namespace nvhttp {
    */
   namespace test_support {
     /**
-     * @brief Create the production HTTPS server with its app asset endpoint and expose its callback lifetime guard.
+     * @brief Create the production HTTPS server with endpoints that don't start a stream, and expose its callback lifetime guard.
      *
      * @param certificate_file Path to the server certificate PEM file.
      * @param private_key_file Path to the matching private key PEM file.
      * @param handler_scope Receives the scope runner that prevents destruction during callbacks.
+     * @param verify_clients Whether connections need the certificate of a paired client, as in production.
      * @return HTTPS server ready for test endpoint configuration.
      */
     std::unique_ptr<SimpleWeb::ServerBase<SunshineHTTPS>> make_https_server(
       const std::string &certificate_file,
       const std::string &private_key_file,
-      std::shared_ptr<SimpleWeb::ScopeRunner> &handler_scope
+      std::shared_ptr<SimpleWeb::ScopeRunner> &handler_scope,
+      bool verify_clients = false
     );
 
     /**

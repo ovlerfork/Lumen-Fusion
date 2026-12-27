@@ -129,6 +129,8 @@ namespace display_device {
    * @param fps Refresh rate in Hz.
    * @param launch_id ID of a launch session that has not started streaming, so the display is also
    *                  released when that client never connects. Use 0 while streaming.
+   * @param layout Arrangement of the display, or empty to use the configured one. A managed desktop
+   *               keeps its own arrangement.
    * @return CGDirectDisplayID of the virtual display, or 0 when it is unsupported or creation failed.
    *         After a failed resize capture falls back to the configured display, or the session ends
    *         if it uses a managed desktop.
@@ -137,7 +139,7 @@ namespace display_device {
    * const auto display_id { ensure_virtual_display(2388, 1668, 120) };
    * @examples_end
    */
-  std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id = 0);
+  std::uint32_t ensure_virtual_display(int width, int height, int fps, std::uint32_t launch_id = 0, std::string layout = {});
 
   /**
    * @brief Create the virtual display for a launching session if the user enabled it (macOS only).

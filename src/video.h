@@ -60,7 +60,16 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
+    std::string output_name {};  ///< Display selected for this session, or empty to use the configured output.
   };
+
+  /**
+   * @brief Apply the configured bitrate ceiling.
+   *
+   * @param bitrate_kbps Requested video bitrate in kilobits per second.
+   * @return Bitrate the encoder may use.
+   */
+  int limit_bitrate(int bitrate_kbps);
 
   /**
    * @brief Describe the streamed display, desktop bounds, and client letterboxing for absolute input.
@@ -551,7 +560,40 @@ namespace video {
      * @param last_frame Last frame.
      */
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Change the target bitrate of the running encoder.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when the encoder kept its previous bitrate, for example because it can't change it.
+     */
+    virtual bool set_bitrate([[maybe_unused]] int bitrate_kbps) {
+      return false;
+    }
   };
+
+  /**
+   * @brief Change the target bitrate of an open FFmpeg encoder.
+   *
+   * FFmpeg only passes a changed bitrate on for some encoders. This supports libx264, the software
+   * H.264 encoder. The others, including FFmpeg's VideoToolbox encoders, read it once when they open.
+   *
+   * @param ctx Open codec context.
+   * @param bitrate_kbps Target bitrate in kilobits per second.
+   * @return False when the encoder can't change its bitrate.
+   */
+  bool set_avcodec_bitrate(AVCodecContext &ctx, int bitrate_kbps);
+
+  /**
+   * @brief Apply a pending bitrate request to an encoder.
+   *
+   * The new value is also stored in the configuration, so an encoder that is rebuilt later uses it.
+   *
+   * @param session Running encoder.
+   * @param config Stream configuration the encoder was created from.
+   * @param events Bitrate requests of this stream, in kilobits per second.
+   */
+  void apply_bitrate_request(encode_session_t &session, config_t &config, const safe::mail_raw_t::event_t<int> &events);
 
   // encoders
   extern encoder_t software;
@@ -886,9 +928,10 @@ namespace video {
    * at runtime due to all sorts of things from driver updates to eGPUs.
    *
    * @warning This is only safe to call when there is no client actively streaming.
+   * @param session_output Display selected for the next stream, or empty to use the configured output.
    * @return 0 when a usable encoder is selected; nonzero when probing fails.
    */
-  int probe_encoders();
+  int probe_encoders(const std::string &session_output = {});
 
   // Several NTSC standard refresh rates are hardcoded here, because their
   // true rate requires a denominator of 1001. ffmpeg's av_d2q() would assume it could
