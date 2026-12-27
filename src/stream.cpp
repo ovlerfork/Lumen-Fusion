@@ -43,6 +43,7 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
+#include "video_rtp_clock.h"
 
 constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
 constexpr int IDX_START_B = 1;  ///< Control-stream message index for the second stream-start packet.
@@ -537,6 +538,7 @@ namespace stream {
 
       std::optional<crypto::cipher::gcm_t> cipher;  ///< Optional AES-GCM cipher for encrypted video packets.
       std::uint64_t gcm_iv_counter;  ///< Counter incorporated into video AES-GCM initialization vectors.
+      video::rtp_clock_t rtp_clock;  ///< Presentation clock of the video frames.
 
       safe::mail_raw_t::event_t<bool> idr_events;  ///< Event requesting an instantaneous decoder refresh frame.
       safe::mail_raw_t::event_t<int> bitrate_events;  ///< Event carrying a video bitrate requested during the stream.
@@ -1870,6 +1872,7 @@ namespace stream {
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
     logging::min_max_avg_periodic_logger<double> frame_processing_latency_logger(debug, "Frame processing latency", "ms");
+    logging::min_max_avg_periodic_logger<double> frame_interval_logger(debug, "Interval between frame timestamps", "ms");
 
     logging::time_delta_periodic_logger frame_send_batch_latency_logger(debug, "Network: each send_batch() latency");
     logging::time_delta_periodic_logger frame_fec_latency_logger(debug, "Network: each FEC block latency");
@@ -2012,6 +2015,14 @@ namespace stream {
         // Don't ignore the last ratecontrol group of the previous frame
         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());
 
+        // All FEC blocks of a frame share one presentation timestamp. A repeated frame has no capture time,
+        // which also keeps it out of the latency statistics.
+        const bool frame_is_dupe = !packet->frame_timestamp;
+        const auto timestamp = session->video.rtp_clock.next(packet->frame_timestamp, ratecontrol_frame_start, video_epoch);
+        if (const auto interval = session->video.rtp_clock.interval()) {
+          frame_interval_logger.collect_and_log(std::chrono::duration<double, std::milli>(*interval).count());
+        }
+
         size_t ratecontrol_frame_packets_sent = 0;
         size_t ratecontrol_group_packets_sent = 0;
 
@@ -2058,16 +2069,6 @@ namespace stream {
           };
 
           size_t next_shard_to_send = 0;
-
-          // RTP video timestamps use a 90 KHz clock and the frame_timestamp from when the frame was captured
-          // When a timestamp isn't available (duplicate frames), the timestamp from rate control is used instead.
-          bool frame_is_dupe = false;
-          if (!packet->frame_timestamp) {
-            packet->frame_timestamp = ratecontrol_next_frame_start;
-            frame_is_dupe = true;
-          }
-          using rtp_tick = std::chrono::duration<uint32_t, std::ratio<1, 90000>>;
-          uint32_t timestamp = std::chrono::round<rtp_tick>(*packet->frame_timestamp - video_epoch).count();
 
           // set FEC info now that we know for sure what our percentage will be for this frame
           for (auto x = 0; x < shards.size(); ++x) {
