@@ -239,3 +239,36 @@ describe('externally managed audio configuration', () => {
     expect(open).toHaveBeenCalledWith('https://localhost:47990/config/#external_audio', '_blank', 'noopener')
   })
 })
+
+describe('client microphone', () => {
+  it('lists loopback devices from the shared request on macOS and saves the device UID', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      status: true,
+      sinks: { 'MacBook Pro Microphone': 'MacBook Pro Microphone' },
+      mic_devices: { BlackHole2ch_UID: 'BlackHole 2ch' },
+    })))
+    const { wrapper, config } = mountAudioVideo('macos')
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const menu = wrapper.get('select#mic_device')
+    expect(menu.element.value).toBe('')
+    expect(menu.findAll('option').map(option => option.text())).toEqual([
+      '_common.auto', 'BlackHole 2ch (BlackHole2ch_UID)', 'config.audio_sink_manual',
+    ])
+    await menu.setValue('BlackHole2ch_UID')
+    expect(config.mic_device).toBe('BlackHole2ch_UID')
+    await wrapper.get('#mic_volume').setValue('150')
+    expect(config.mic_volume).toBe(150)
+    expect(wrapper.find('#stream_mic').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it.each(['windows', 'linux', 'freebsd'])('is hidden on %s', platform => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ status: true, sinks: {} })))
+    const { wrapper } = mountAudioVideo(platform)
+    for (const id of ['stream_mic', 'mic_device', 'mic_volume']) {
+      expect(wrapper.find('#' + id).exists()).toBe(false)
+    }
+    wrapper.unmount()
+  })
+})
