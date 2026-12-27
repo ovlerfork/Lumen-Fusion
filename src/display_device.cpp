@@ -1075,12 +1075,13 @@ namespace display_device {
 
   std::variant<failed_to_parse_tag_t, configuration_disabled_tag_t, SingleDisplayConfiguration> parse_configuration(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
     const auto device_prep {parse_device_prep_option(video_config)};
-    if (!device_prep) {
+    // A virtual display already has the client's mode, and the settings are meant for physical ones.
+    if (!device_prep || session.virtual_display) {
       return configuration_disabled_tag_t {};
     }
 
     SingleDisplayConfiguration config;
-    config.m_device_id = video_config.output_name;
+    config.m_device_id = session.output_name.empty() ? video_config.output_name : session.output_name;
     config.m_device_prep = *device_prep;
 
     const auto hdr_state {parse_hdr_option(video_config, session)};

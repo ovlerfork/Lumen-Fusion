@@ -25,6 +25,7 @@ extern "C" {
 // local includes
 #include "client_extensions.h"
 #include "config.h"
+#include "display_selection.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -565,6 +566,7 @@ namespace rtsp_stream {
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
       // If a launch event is still pending, don't overwrite it.
       if (launch_event.view(0s)) {
+        display_selection::abandon(launch_session->id);
         return;
       }
 
@@ -578,6 +580,7 @@ namespace rtsp_stream {
           auto discarded = launch_event.pop(0s);
           if (discarded) {
             BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+            display_selection::abandon(discarded->id);
           }
         }
       });
@@ -1276,6 +1279,8 @@ namespace rtsp_stream {
       return;
     }
 
+    config.monitor.output_name = session.output_name;
+
     auto stream_session = stream::session::alloc(config, session);
     rtsp_server->insert(stream_session);
 
@@ -1286,6 +1291,7 @@ namespace rtsp_stream {
       respond(sock, session, &option, 500, "Internal Server Error", req->sequenceNumber, {});
       return;
     }
+    display_selection::claim(session.id);
 
     respond(sock, session, &option, 200, "OK", req->sequenceNumber, {});
   }

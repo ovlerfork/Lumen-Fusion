@@ -60,6 +60,7 @@ namespace video {
     int dynamicRange;  ///< Encoding color depth: 0 = 8-bit, 1 = 10-bit.
     int chromaSamplingType;  ///< Chroma sampling type: 0 = 4:2:0, 1 = 4:4:4.
     int enableIntraRefresh;  ///< Intra refresh setting: 0 = disabled, 1 = enabled.
+    std::string output_name {};  ///< Display selected for this session, or empty to use the configured output.
   };
 
   /**
@@ -927,9 +928,10 @@ namespace video {
    * at runtime due to all sorts of things from driver updates to eGPUs.
    *
    * @warning This is only safe to call when there is no client actively streaming.
+   * @param session_output Display selected for the next stream, or empty to use the configured output.
    * @return 0 when a usable encoder is selected; nonzero when probing fails.
    */
-  int probe_encoders();
+  int probe_encoders(const std::string &session_output = {});
 
   // Several NTSC standard refresh rates are hardcoded here, because their
   // true rate requires a denominator of 1001. ffmpeg's av_d2q() would assume it could

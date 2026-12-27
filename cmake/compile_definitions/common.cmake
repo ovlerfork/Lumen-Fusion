@@ -167,6 +167,8 @@ set(SUNSHINE_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/httpcommon.h"
         "${CMAKE_SOURCE_DIR}/src/client_extensions.cpp"
         "${CMAKE_SOURCE_DIR}/src/client_extensions.h"
+        "${CMAKE_SOURCE_DIR}/src/display_selection.cpp"
+        "${CMAKE_SOURCE_DIR}/src/display_selection.h"
         "${CMAKE_SOURCE_DIR}/src/confighttp.cpp"
         "${CMAKE_SOURCE_DIR}/src/confighttp.h"
         "${CMAKE_SOURCE_DIR}/src/compat/moonlight.h"

@@ -24,6 +24,7 @@
 // local includes
 #include "config.h"
 #include "display_device.h"
+#include "display_selection.h"
 #include "globals.h"
 #include "input.h"
 #include "logging.h"
@@ -2498,6 +2499,7 @@ namespace stream {
         if (revert_display_config) {
           display_device::revert_configuration();
         }
+        display_selection::release();
 
         platf::streaming_will_stop();
       }

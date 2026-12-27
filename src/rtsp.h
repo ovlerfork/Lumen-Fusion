@@ -13,6 +13,7 @@
 
 // local includes
 #include "crypto.h"
+#include "display_selection.h"
 #include "thread_safe.h"
 
 namespace rtsp_stream {
@@ -104,6 +105,9 @@ namespace rtsp_stream {
     bool enable_sops;  ///< Whether sequence output protection is requested.
     std::string client_name;  ///< Friendly client name from initial pairing.
     std::string requested_client_name;  ///< Client-chosen `clientname` launch argument; not authenticated.
+    display_selection::request_t display_request;  ///< Display the client asked for.
+    std::string output_name;  ///< Output selector for this session only, or empty to use the configured output.
+    bool virtual_display {false};  ///< Whether `output_name` is a virtual display created for this session.
 
     std::optional<crypto::cipher::gcm_t> rtsp_cipher;  ///< AES-GCM cipher used once encrypted RTSP is negotiated.
     std::string rtsp_url_scheme;  ///< URL scheme selected by the RTSP SETUP flow.
