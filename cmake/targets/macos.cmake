@@ -5,8 +5,8 @@ if (SUNSHINE_BUILD_HOMEBREW)
 else()
     # .app build
     set_target_properties(sunshine PROPERTIES
-            OUTPUT_NAME "${CMAKE_PROJECT_NAME}"
-            MACOSX_BUNDLE_BUNDLE_NAME "${CMAKE_PROJECT_NAME}"
+            OUTPUT_NAME "${SUNSHINE_APP_NAME}"
+            MACOSX_BUNDLE_BUNDLE_NAME "${SUNSHINE_APP_NAME}"
             MACOSX_BUNDLE_GUI_IDENTIFIER "${PROJECT_FQDN}"
             MACOSX_BUNDLE_INFO_PLIST "${APPLE_PLIST_FILE}"
             MACOSX_BUNDLE_ICON_FILE "sunshine.icns"
@@ -30,6 +30,9 @@ endif()
 # Helper processes: the first owns the virtual display, the second prints a display's origin for scripts.
 add_executable(vd_helper "${CMAKE_SOURCE_DIR}/src/platform/macos/vd_helper.m")
 target_compile_options(vd_helper PRIVATE -Wall -fobjc-arc)
+target_compile_definitions(vd_helper PRIVATE
+        VD_DISPLAY_NAME="${SUNSHINE_MACOS_DISPLAY_NAME}"
+        VD_SERIAL_NUMBER=${SUNSHINE_MACOS_DISPLAY_SERIAL})
 target_link_libraries(vd_helper PRIVATE
         ${APP_KIT_LIBRARY}
         ${CORE_GRAPHICS_LIBRARY}

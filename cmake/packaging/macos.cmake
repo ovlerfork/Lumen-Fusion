@@ -10,11 +10,12 @@ if (SUNSHINE_BUILD_HOMEBREW)
 else()
     # .app build
     set(APPLE_CODESIGN_IDENTITY "" CACHE STRING "Codesign identity, e.g. 'Developer ID Application: Name (TEAMID)'")
+    # macOS ties permissions to the signature. An ad-hoc signature changes with every build.
 
     # Build an .app
     set(CMAKE_MACOSX_BUNDLE YES)
 
-    set(MAC_BUNDLE_NAME "${CMAKE_PROJECT_NAME}.app")
+    set(MAC_BUNDLE_NAME "${SUNSHINE_APP_NAME}.app")
     set(MAC_BUNDLE_CONTENTS "${MAC_BUNDLE_NAME}/Contents")
     set(MAC_BUNDLE_RESOURCES "${MAC_BUNDLE_CONTENTS}/Resources")
 
@@ -50,10 +51,6 @@ qt6_deploy_runtime_dependencies(
             DESTINATION "${MAC_BUNDLE_RESOURCES}"
             COMPONENT Runtime)
 
-    install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/common/misc/sunshine-update.sh"
-            DESTINATION "${MAC_BUNDLE_RESOURCES}"
-            COMPONENT Runtime)
-
     # macOS-specific assets (apps.json, etc.)
     install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/macos/assets/"
             DESTINATION "${MAC_BUNDLE_RESOURCES}/assets"
@@ -63,7 +60,7 @@ qt6_deploy_runtime_dependencies(
 
     # Pull in non-system dylibs for a self-contained .app
     install(CODE "
-        set(_app \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_PROJECT_NAME}.app\")
+        set(_app \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SUNSHINE_APP_NAME}.app\")
 
         message(STATUS \"Running fixup_bundle for: \${_app}\")
         include(BundleUtilities)
@@ -95,61 +92,64 @@ qt6_deploy_runtime_dependencies(
             message(FATAL_ERROR \"codesign failed to remove existing signatures\")
         endif()
 
-        # SHOULD_SIGN is set only when publish_release is true or when manually building
+        # SHOULD_SIGN is set only when publish_release is true or when manually building.
+        # Other builds get an ad-hoc signature, because Apple Silicon does not run unsigned code.
         if(\"\$ENV{SHOULD_SIGN}\" STREQUAL \"true\")
-          # Sign bundled frameworks and plugins before signing the app itself.
-          set(_fw_dir \"\${_app}/Contents/Frameworks\")
-          if(EXISTS \"\${_fw_dir}\")
-              # Framework bundles are top-level directories.
-              file(GLOB _framework_items
-                  LIST_DIRECTORIES true
-                  \"\${_fw_dir}/*.framework\"
-              )
-              # Recursively collect only library files.
-              file(GLOB_RECURSE _sign_items
-                  \"\${_fw_dir}/*.dylib\"
-                  \"\${_app}/Contents/PlugIns/*.dylib\"
-              )
-              list(APPEND _sign_items \${_framework_items})
+          set(_sign_options --sign \"${APPLE_CODESIGN_IDENTITY}\" --timestamp --options=runtime)
+        else()
+          set(_sign_options --sign -)
+        endif()
 
-              foreach(item IN LISTS _sign_items)
-                  execute_process(COMMAND /usr/bin/codesign --verbose=2
-                      --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${item}\"
-                      --force --timestamp --options=runtime
-                      RESULT_VARIABLE rc2
-                  )
-                  if(NOT rc2 EQUAL 0)
-                      message(FATAL_ERROR \"codesign failed while signing library: \${item}\")
-                  endif()
-              endforeach()
-          endif()
+        # Sign nested code before the app itself. Framework bundles are top-level directories.
+        file(GLOB _framework_items LIST_DIRECTORIES true \"\${_app}/Contents/Frameworks/*.framework\")
+        file(GLOB_RECURSE _sign_items
+            \"\${_app}/Contents/Frameworks/*.dylib\"
+            \"\${_app}/Contents/PlugIns/*.dylib\"
+        )
+        foreach(helper IN ITEMS ${SUNSHINE_MACOS_HELPERS})
+            list(APPEND _sign_items \"\${_app}/Contents/MacOS/\${helper}\")
+        endforeach()
+        list(APPEND _sign_items \${_framework_items})
 
-          # Sign the app last
-          execute_process(COMMAND /usr/bin/codesign --verbose=2
-              --sign \"${APPLE_CODESIGN_IDENTITY}\" \"\${_app}\"
-              --entitlements \"${APPLE_ENTITLEMENTS_FILE}\"
-              --force --timestamp --options=runtime
-              RESULT_VARIABLE rc3
-          )
-          if(NOT rc3 EQUAL 0)
-              message(FATAL_ERROR \"codesign failed while signing .app\")
-          endif()
+        foreach(item IN LISTS _sign_items)
+            execute_process(COMMAND /usr/bin/codesign --verbose=2
+                \${_sign_options} --force \"\${item}\"
+                RESULT_VARIABLE rc2
+            )
+            if(NOT rc2 EQUAL 0)
+                message(FATAL_ERROR \"codesign failed while signing: \${item}\")
+            endif()
+        endforeach()
 
-          # Verify
-          execute_process(COMMAND /usr/bin/codesign --verify --deep --strict --verbose=2 \"\${_app}\"
-              RESULT_VARIABLE rc4
-          )
-          if(NOT rc4 EQUAL 0)
-              message(FATAL_ERROR \"codesign --verify failed\")
-          endif()
+        # Sign the app last
+        execute_process(COMMAND /usr/bin/codesign --verbose=2
+            \${_sign_options} --force
+            --entitlements \"${APPLE_ENTITLEMENTS_FILE}\"
+            \"\${_app}\"
+            RESULT_VARIABLE rc3
+        )
+        if(NOT rc3 EQUAL 0)
+            message(FATAL_ERROR \"codesign failed while signing .app\")
+        endif()
+
+        # Verify
+        execute_process(COMMAND /usr/bin/codesign --verify --deep --strict --verbose=2 \"\${_app}\"
+            RESULT_VARIABLE rc4
+        )
+        if(NOT rc4 EQUAL 0)
+            message(FATAL_ERROR \"codesign --verify failed\")
         endif()
     " COMPONENT Runtime)
 
     # DragNDrop
-    set(CPACK_BUNDLE_NAME "${CMAKE_PROJECT_NAME}")
+    set(CPACK_BUNDLE_NAME "${SUNSHINE_APP_NAME}")
     set(CPACK_BUNDLE_PLIST "${APPLE_PLIST_FILE}")
     set(CPACK_BUNDLE_ICON "${PROJECT_SOURCE_DIR}/src_assets/macos/build/sunshine.icns")
     set(CPACK_PACKAGING_INSTALL_PREFIX "/")
     set(CPACK_DMG_BACKGROUND_IMAGE "${PROJECT_SOURCE_DIR}/src_assets/macos/build/sunshine-background-72dpi.jpg")
-    set(CPACK_DMG_DS_STORE_SETUP_SCRIPT "${PROJECT_SOURCE_DIR}/src_assets/macos/build/dmg-finder-layout.applescript")
+    configure_file("${PROJECT_SOURCE_DIR}/src_assets/macos/build/dmg-finder-layout.applescript"
+            "${CMAKE_BINARY_DIR}/dmg-finder-layout.applescript" @ONLY)
+    set(CPACK_DMG_DS_STORE_SETUP_SCRIPT "${CMAKE_BINARY_DIR}/dmg-finder-layout.applescript")
+    set(CPACK_DMG_VOLUME_NAME "${SUNSHINE_APP_NAME}")
+    set(CPACK_PACKAGE_FILE_NAME "${SUNSHINE_APP_NAME}")
 endif()

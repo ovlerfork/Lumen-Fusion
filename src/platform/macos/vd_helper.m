@@ -100,9 +100,10 @@ typedef enum {
 // Fixed EDID identity. WindowServer persists per-display settings (arrangement,
 // mirror set, resolution) keyed off vendor/product/serial, so these must be
 // stable across runs for the user's System Settings choice to survive a reconnect.
+// The build sets the serial number and name, because a side-by-side build needs its own display.
 static const unsigned int kVendorID = 0xF0F0;
 static const unsigned int kProductID = 0x5678;
-static const unsigned int kSerialNum = 0x53554E31;  // 'SUN1'
+static const unsigned int kSerialNum = VD_SERIAL_NUMBER;
 
 static void handle_signal(int sig) {
   (void)sig;
@@ -622,7 +623,7 @@ static int runHelper(int argc, const char *argv[]) {
 
     // Create display directly on main thread
     CGVirtualDisplayDescriptor *desc = [[CGVirtualDisplayDescriptor alloc] init];
-    desc.name = @"Sunshine Virtual Display";
+    desc.name = @VD_DISPLAY_NAME;
     desc.vendorID = kVendorID;
     desc.productID = kProductID;
     desc.serialNum = kSerialNum;

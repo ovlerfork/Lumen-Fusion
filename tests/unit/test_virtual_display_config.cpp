@@ -94,3 +94,18 @@ TEST_F(VirtualDisplayConfigTest, AcceptsLayoutsAndAdaptivePolicies) {
   EXPECT_EQ(config::video.virtual_display_retention_power, "none");
   EXPECT_EQ(config::video.virtual_display_local_override, "absent");
 }
+
+#ifdef __APPLE__
+/**
+ * @brief Verify that names for the system audio from earlier Lumen Fusion releases do not select a microphone.
+ */
+TEST_F(VirtualDisplayConfigTest, SystemAudioNamesSelectTheDefaultSink) {
+  for (const auto *name : {"system", "Desktop", "ScreenCaptureKit"}) {
+    config::audio.sink = "unchanged";
+    apply(std::string {"audio_sink = "} + name);
+    EXPECT_EQ(config::audio.sink, "") << name;
+  }
+  apply("audio_sink = BlackHole 2ch");
+  EXPECT_EQ(config::audio.sink, "BlackHole 2ch");
+}
+#endif

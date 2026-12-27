@@ -59,6 +59,9 @@ CPMUsePackageLock(package-lock.cmake)
 # export compile_commands.json
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# set the application name and identity
+include(${CMAKE_MODULE_PATH}/prep/app_identity.cmake)
+
 # set version info for this build
 include(${CMAKE_MODULE_PATH}/prep/build_version.cmake)
 

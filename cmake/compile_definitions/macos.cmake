@@ -1,12 +1,13 @@
 # macos specific compile definitions
 
 add_compile_definitions(SUNSHINE_PLATFORM="macos")
+list(APPEND SUNSHINE_DEFINITIONS SUNSHINE_MACOS_CONFIG_DIR="${SUNSHINE_MACOS_CONFIG_DIR}")
 
 if (SUNSHINE_BUILD_HOMEBREW)
     set(SUNSHINE_ASSETS_DIR "${CMAKE_INSTALL_PREFIX}/${SUNSHINE_ASSETS_DIR}")
 else()
     # Bundle layout for macOS app builds
-    set(SUNSHINE_ASSETS_DIR "${CMAKE_PROJECT_NAME}.app/Contents/Resources/assets")
+    set(SUNSHINE_ASSETS_DIR "${SUNSHINE_APP_NAME}.app/Contents/Resources/assets")
     set(SUNSHINE_ASSETS_DIR_DEF "../Resources/assets")
 endif()
 

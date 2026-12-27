@@ -17,6 +17,7 @@
 #include <utility>
 
 // lib includes
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/asio.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/property_tree/json_parser.hpp>
@@ -1888,6 +1889,12 @@ namespace config {
     list_prep_cmd_f(vars, "global_prep_cmd", config::sunshine.prep_cmds);
 
     string_f(vars, "audio_sink", audio.sink);
+#ifdef __APPLE__
+    // Earlier Lumen Fusion releases named the system audio, which is now selected by an empty value.
+    if (boost::iequals(audio.sink, "system"sv) || boost::iequals(audio.sink, "desktop"sv) || boost::iequals(audio.sink, "screencapturekit"sv)) {
+      audio.sink.clear();
+    }
+#endif
     string_f(vars, "virtual_sink", audio.virtual_sink);
     bool_f(vars, "stream_audio", audio.stream);
     bool_f(vars, "install_steam_audio_drivers", audio.install_steam_drivers);
