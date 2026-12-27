@@ -16,7 +16,11 @@ namespace video {
    *
    * Captured frames are stamped with their capture time. Repeated frames have none, so they are
    * stamped with the time they are sent, back-dated by the delay of the last captured frame. That
-   * keeps both kinds of frames on one timeline, and the spacing that a client sees even.
+   * keeps both kinds of frames on one timeline.
+   *
+   * The first repeat is sent late on purpose, see repeat_pacer_t. Repeats are therefore stamped up to one
+   * interval earlier, where the frame was due, which keeps the spacing that a client sees even and leaves
+   * room for a captured frame that follows.
    */
   class rtp_clock_t {
   public:
@@ -29,13 +33,22 @@ namespace video {
      * @param capture Capture time of the frame, or empty when it repeats the previous frame.
      * @param frame_start Time at which sending the frame starts.
      * @param epoch Time that corresponds to RTP timestamp zero.
+     * @param repeat_interval Time between repeats, or zero to stamp repeats only by the time they are sent.
      * @return RTP timestamp, later than that of the previous frame apart from the 32-bit wrap.
      */
-    std::uint32_t next(std::optional<time_point> capture, time_point frame_start, time_point epoch) {
+    std::uint32_t next(std::optional<time_point> capture, time_point frame_start, time_point epoch, time_point::duration repeat_interval = {}) {
       if (capture) {
         delay_ = std::max(frame_start - *capture, time_point::duration::zero());
       }
       auto ticks = std::max(std::chrono::round<ticks_t>(capture.value_or(frame_start - delay_) - epoch), ticks_t::zero());
+
+      if (!capture && last_) {
+        // Further behind than one interval the stream has stalled, and the timeline must catch up.
+        const auto interval = std::chrono::round<ticks_t>(repeat_interval);
+        if (const auto due = *last_ + interval; due < ticks && ticks - due < interval) {
+          ticks = due;
+        }
+      }
 
       // A captured frame can predate a repeat that was sent just before it.
       if (last_ && ticks <= *last_) {

@@ -43,6 +43,7 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
+#include "video_repeat_pacer.h"
 #include "video_rtp_clock.h"
 
 constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
@@ -2018,7 +2019,7 @@ namespace stream {
         // All FEC blocks of a frame share one presentation timestamp. A repeated frame has no capture time,
         // which also keeps it out of the latency statistics.
         const bool frame_is_dupe = !packet->frame_timestamp;
-        const auto timestamp = session->video.rtp_clock.next(packet->frame_timestamp, ratecontrol_frame_start, video_epoch);
+        const auto timestamp = session->video.rtp_clock.next(packet->frame_timestamp, ratecontrol_frame_start, video_epoch, video::repeat_interval(session->config.monitor.framerate, config::video.minimum_fps_target));
         if (const auto interval = session->video.rtp_clock.interval()) {
           frame_interval_logger.collect_and_log(std::chrono::duration<double, std::milli>(*interval).count());
         }

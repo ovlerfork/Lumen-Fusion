@@ -71,3 +71,22 @@ TEST(VideoRtpClockTests, CaptureBeforeEpochCannotUnderflow) {
   EXPECT_EQ(clock.next(epoch - 1s, epoch + 1s, epoch), 0u);
   EXPECT_EQ(clock.next(epoch, epoch + 1s, epoch), 1u);
 }
+
+TEST(VideoRtpClockTests, RepeatsAreStampedWhereTheFrameWasDue) {
+  video::rtp_clock_t clock;
+  const auto interval = 40ms;
+  EXPECT_EQ(clock.next(epoch + 10ms, epoch + 18ms, epoch, interval), 900u);
+  // The first repeat is sent one and a half intervals after the captured frame, the next one interval later.
+  EXPECT_EQ(clock.next(std::nullopt, epoch + 78ms, epoch, interval), 4500u);
+  EXPECT_EQ(clock.next(std::nullopt, epoch + 118ms, epoch, interval), 8100u);
+  // A frame captured just before the last repeat was sent still gets its own capture time.
+  EXPECT_EQ(clock.next(epoch + 108ms, epoch + 126ms, epoch, interval), 9720u);
+}
+
+TEST(VideoRtpClockTests, RepeatsCatchUpAfterAStallAndNeverLead) {
+  video::rtp_clock_t clock;
+  const auto interval = 40ms;
+  EXPECT_EQ(clock.next(epoch + 10ms, epoch + 18ms, epoch, interval), 900u);
+  EXPECT_EQ(clock.next(std::nullopt, epoch + 518ms, epoch, interval), 45900u) << "a stall is not hidden";
+  EXPECT_EQ(clock.next(std::nullopt, epoch + 528ms, epoch, interval), 46800u) << "an early repeat is not stamped in the future";
+}

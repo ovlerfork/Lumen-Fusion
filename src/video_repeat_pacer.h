@@ -27,6 +27,18 @@ namespace video {
   }
 
   /**
+   * @brief Get the time between repeats of an unchanged frame.
+   *
+   * @param framerate Frame rate of the stream.
+   * @param minimum_fps_target Configured repeat rate, or zero for the default.
+   * @return Time between repeats.
+   */
+  inline std::chrono::steady_clock::duration repeat_interval(int framerate, double minimum_fps_target) {
+    const auto rate = minimum_fps_target > 0.0 ? minimum_fps_target : default_minimum_fps(framerate);
+    return std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double> {1.0 / rate});
+  }
+
+  /**
    * @brief Decides when to repeat the last frame while the capture source delivers nothing new.
    *
    * The first repeat comes at least one and a half frames after a captured frame, so that a frame that
