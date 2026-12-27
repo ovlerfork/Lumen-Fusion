@@ -616,8 +616,50 @@ TEST_F(NativeInputTest, TouchTapClicks) {
   EXPECT_FALSE(input->deadline());
 }
 
-TEST_F(NativeInputTest, TouchDragStartsAtTheTouchDown) {
+TEST_F(NativeInputTest, OneFingerScrollsAndCoasts) {
   touch(LI_TOUCH_EVENT_DOWN, 1, 0.5F, 0.5F);
+  touch(LI_TOUCH_EVENT_MOVE, 1, 0.502F, 0.5F);
+  log->take();
+  double total = 0;
+  for (int step = 1; step <= 5; ++step) {
+    log->now += 16ms;
+    touch(LI_TOUCH_EVENT_MOVE, 1, 0.5F, 0.5F + step * 0.04F);
+  }
+  for (const auto &event : log->take()) {
+    ASSERT_EQ(event.type(), kCGEventScrollWheel) << "a scroll must not select anything";
+    total += event.appkit().scrollingDeltaY;
+  }
+  EXPECT_NEAR(total, 100, 1.01) << "the content follows the finger from the touch-down";
+  EXPECT_FALSE(input->holds_left_button());
+  touch(LI_TOUCH_EVENT_UP, 1, 0.5F, 0.7F);
+  EXPECT_EQ(log->take().front().appkit().phase, NSEventPhaseEnded);
+  ASSERT_TRUE(input->deadline()) << "the flick coasts";
+
+  // A tap on coasting content only stops it.
+  touch(LI_TOUCH_EVENT_DOWN, 2, 0.5F, 0.5F);
+  touch(LI_TOUCH_EVENT_UP, 2, 0.5F, 0.5F);
+  for (const auto type : log->take_types()) {
+    EXPECT_NE(type, kCGEventLeftMouseDown);
+  }
+  touch(LI_TOUCH_EVENT_DOWN, 3, 0.5F, 0.5F);
+  touch(LI_TOUCH_EVENT_UP, 3, 0.5F, 0.5F);
+  EXPECT_EQ(log->take_types(), (types_t {kCGEventMouseMoved, kCGEventLeftMouseDown, kCGEventLeftMouseUp}));
+}
+
+TEST_F(NativeInputTest, OneFingerScrollCanBecomeAPinch) {
+  touch(LI_TOUCH_EVENT_DOWN, 1, 0.4F, 0.5F);
+  touch(LI_TOUCH_EVENT_MOVE, 1, 0.4F, 0.55F);
+  log->take();
+  touch(LI_TOUCH_EVENT_DOWN, 2, 0.6F, 0.55F);
+  EXPECT_EQ(log->take().back().appkit().phase, NSEventPhaseEnded);
+  EXPECT_FALSE(input->deadline()) << "the scroll does not coast";
+  touch(LI_TOUCH_EVENT_MOVE, 2, 0.7F, 0.55F);
+  EXPECT_EQ(log->take().front().appkit().type, NSEventTypeMagnify);
+}
+
+TEST_F(NativeInputTest, LongPressDragStartsAtTheTouchDown) {
+  touch(LI_TOUCH_EVENT_DOWN, 1, 0.5F, 0.5F);
+  run_until_idle();
   touch(LI_TOUCH_EVENT_MOVE, 1, 0.502F, 0.5F);
   log->take();
   touch(LI_TOUCH_EVENT_MOVE, 1, 0.55F, 0.5F);
@@ -636,6 +678,7 @@ TEST_F(NativeInputTest, TouchLongPressAndTwoFingerTapRightClick) {
   touch(LI_TOUCH_EVENT_DOWN, 1, 0.5F, 0.5F);
   log->take();
   run_until_idle();
+  EXPECT_TRUE(log->events.empty()) << "the finger may still start a drag";
   touch(LI_TOUCH_EVENT_UP, 1, 0.5F, 0.5F);
   EXPECT_EQ(log->take_types(), (types_t {kCGEventRightMouseDown, kCGEventRightMouseUp}));
 
@@ -701,6 +744,7 @@ TEST_F(NativeInputTest, TwoFingersPinch) {
 
 TEST_F(NativeInputTest, SecondFingerReleasesADrag) {
   touch(LI_TOUCH_EVENT_DOWN, 1, 0.4F, 0.5F);
+  run_until_idle();
   touch(LI_TOUCH_EVENT_MOVE, 1, 0.5F, 0.5F);
   EXPECT_TRUE(input->holds_left_button());
   touch(LI_TOUCH_EVENT_DOWN, 2, 0.6F, 0.5F);
@@ -725,6 +769,7 @@ TEST_F(NativeInputTest, TouchIgnoresUnknownContactsAndExcessContacts) {
 
 TEST_F(NativeInputTest, PenSuppressesThePalm) {
   touch(LI_TOUCH_EVENT_DOWN, 1, 0.4F, 0.5F);
+  run_until_idle();
   touch(LI_TOUCH_EVENT_MOVE, 1, 0.5F, 0.5F);
   log->take();
   pen(LI_TOUCH_EVENT_DOWN, 0.1F, 0.1F);
@@ -814,6 +859,7 @@ TEST_F(NativeInputTest, CancelReleasesEverything) {
 
 TEST_F(NativeInputTest, DestructionReleasesTheTouch) {
   touch(LI_TOUCH_EVENT_DOWN, 1, 0.4F, 0.5F);
+  run_until_idle();
   touch(LI_TOUCH_EVENT_MOVE, 1, 0.5F, 0.5F);
   log->take();
   input.reset();

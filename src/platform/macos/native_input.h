@@ -171,7 +171,9 @@ namespace platf::macos_input {
      */
     enum class touch_mode_e {
       idle,  ///< No contact.
-      pressing,  ///< One contact that may become a click, a drag or a long press.
+      pressing,  ///< One contact that may become a click, a scroll or a long press.
+      panning,  ///< One contact scrolls.
+      held,  ///< One contact was pressed long enough to right-click on release or to drag.
       dragging,  ///< One contact holds the left button.
       pair,  ///< Two contacts that may become a scroll, a pinch or a two-finger tap.
       pair_tap,  ///< The first of two contacts was lifted without moving.
@@ -406,6 +408,8 @@ namespace platf::macos_input {
     std::vector<contact_t> contacts_;  ///< Touch contacts in the order they started.
     touch_mode_e touch_mode_ = touch_mode_e::idle;  ///< What the contacts do.
     clock::time_point touch_time_;  ///< Start of the current press or pair.
+    bool caught_scroll_ = false;  ///< Whether the current press stopped coasting content instead of clicking.
+    CGPoint pan_point_ {};  ///< Position up to which the panning contact has scrolled.
     CGPoint pair_center_ {};  ///< Reference midpoint of the first two contacts.
     double pair_distance_ = 0;  ///< Reference distance of the first two contacts.
 

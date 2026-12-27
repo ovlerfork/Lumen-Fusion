@@ -1040,8 +1040,9 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            Map touches from VoidLink's native touch mode to the mouse, because macOS has no touch input. One finger
-            clicks and drags, a long press or a two-finger tap right-clicks, and two fingers scroll or zoom.
+            Map touches from VoidLink's native touch mode to the mouse, because macOS has no touch input. A tap
+            clicks, one or two fingers scroll, and pinching zooms. A long press right-clicks when it is released, or
+            drags and selects when the finger moves. A two-finger tap also right-clicks.
             <br>
             When disabled, native touches are ignored. Requires [native_pen_touch](#native_pen_touch).
             @note{Applies to macOS only.}

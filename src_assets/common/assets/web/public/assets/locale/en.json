@@ -477,7 +477,7 @@
     "system_tray": "Enable system tray",
     "system_tray_desc": "Show icon in system tray and display desktop notifications",
     "touch_to_mouse": "Control the Mouse with Native Touch",
-    "touch_to_mouse_desc": "macOS has no touch input. In VoidLink's native touch mode, one finger clicks and drags, a long press or a two-finger tap right-clicks, and two fingers scroll or zoom. If disabled, native touches are ignored and only the pen works.",
+    "touch_to_mouse_desc": "macOS has no touch input. In VoidLink's native touch mode, a tap clicks, one or two fingers scroll, and pinching zooms. A long press right-clicks, or drags and selects when the finger then moves. A two-finger tap also right-clicks. If disabled, native touches are ignored and only the pen works.",
     "touchpad_as_ds4": "Emulate a PlayStation-style gamepad if the client gamepad reports a touchpad is present",
     "touchpad_as_ds4_desc": "If disabled, touchpad presence will not be taken into account during gamepad type selection.",
     "trackpad_gestures": "Mac Trackpad Gestures",

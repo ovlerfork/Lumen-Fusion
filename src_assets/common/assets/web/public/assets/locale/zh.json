@@ -477,7 +477,7 @@
     "system_tray": "启用系统托盘",
     "system_tray_desc": "在系统托盘显示图标并显示桌面通知",
     "touch_to_mouse": "用原生触控操作鼠标",
-    "touch_to_mouse_desc": "macOS 不支持触控输入。在 VoidLink 的原生触控模式下，单指点击和拖动，长按或双指轻点为右键，双指滚动或缩放。禁用后将忽略原生触控，仅手写笔有效。",
+    "touch_to_mouse_desc": "macOS 不支持触控输入。在 VoidLink 的原生触控模式下，轻点为点击，单指或双指拖动为滚动，双指捏合为缩放；长按后松开为右键，长按后拖动为拖拽和选择；双指轻点也是右键。禁用后将忽略原生触控，仅手写笔有效。",
     "touchpad_as_ds4": "如果客户端报告其游戏手柄带有触摸板，则模拟 PlayStation 系游戏手柄",
     "touchpad_as_ds4_desc": "如果禁用，则在选择游戏手柄类型时不会考虑触摸板的存在。",
     "trackpad_gestures": "Mac 触控板手势",

@@ -40,9 +40,9 @@ namespace platf::macos_input {
     constexpr double multi_click_distance = 6.0;  ///< Longest distance in points between the clicks of a double click.
 
     constexpr std::size_t maximum_contacts = 10;  ///< Contacts tracked per client; more are ignored.
-    constexpr double drag_threshold = 6.0;  ///< Movement in points that turns a press into a drag.
+    constexpr double drag_threshold = 6.0;  ///< Movement in points that turns a press into a scroll or a drag.
     constexpr double pair_threshold = 8.0;  ///< Movement in points that decides between scroll and pinch.
-    constexpr auto long_press_time = 600ms;  ///< Time after which a resting contact becomes a right click.
+    constexpr auto long_press_time = 500ms;  ///< Time after which a resting contact can right-click or drag.
     constexpr auto pair_tap_time = 350ms;  ///< Longest two-finger tap.
 
     constexpr int pen_device_id = 1;  ///< Links proximity events to pen events.
@@ -441,7 +441,7 @@ namespace platf::macos_input {
         }
         state = {};
         // The client ends its gestures when the fingers are lifted, which also ends a scroll made with them.
-        if (touch_mode_ != touch_mode_e::scrolling) {
+        if (touch_mode_ != touch_mode_e::scrolling && touch_mode_ != touch_mode_e::panning) {
           scroll_.finish(now_(), phase == gesture_phase_e::end);
         }
         return;
@@ -766,17 +766,22 @@ namespace platf::macos_input {
 
     contacts_.push_back({.id = id, .start = point, .point = point});
     if (touch_mode_ == touch_mode_e::idle) {
-      // Hold the click back: a second finger may turn it into a scroll or a pinch.
+      // Hold the click back: movement or a second finger may turn it into a scroll or a pinch.
+      caught_scroll_ = scroll_.deadline().has_value();
       scroll_.stop();
       touch_mode_ = touch_mode_e::pressing;
       touch_time_ = now_();
       move(point);
-    } else if (contacts_.size() == 2 && (touch_mode_ == touch_mode_e::pressing || touch_mode_ == touch_mode_e::dragging)) {
+    } else if (contacts_.size() == 2 && touch_mode_ != touch_mode_e::done) {
       if (touch_mode_ == touch_mode_e::dragging) {
         release(kCGMouseButtonLeft, contacts_[0].point);
+      } else if (touch_mode_ == touch_mode_e::panning) {
+        scroll_.finish(now_(), false);
+      } else if (touch_mode_ == touch_mode_e::pressing) {
+        // Only two fingers that land together can be a two-finger tap.
+        touch_time_ = now_();
       }
       touch_mode_ = touch_mode_e::pair;
-      touch_time_ = now_();
       pair_center_ = pair_center();
       pair_distance_ = pair_distance();
     }
@@ -807,9 +812,19 @@ namespace platf::macos_input {
     contact->point = point;
     const auto index = std::distance(contacts_.begin(), contact);
 
-    if (touch_mode_ == touch_mode_e::pressing && distance(contact->start, point) >= drag_threshold) {
-      touch_mode_ = touch_mode_e::dragging;
-      press(kCGMouseButtonLeft, contact->start);
+    if (distance(contact->start, point) >= drag_threshold) {
+      if (touch_mode_ == touch_mode_e::pressing) {
+        touch_mode_ = touch_mode_e::panning;
+        pan_point_ = contact->start;
+      } else if (touch_mode_ == touch_mode_e::held) {
+        touch_mode_ = touch_mode_e::dragging;
+        press(kCGMouseButtonLeft, contact->start);
+      }
+    }
+    if (touch_mode_ == touch_mode_e::panning) {
+      scroll_.feed((point.y - pan_point_.y) * options_.scroll_scale, (point.x - pan_point_.x) * options_.scroll_scale, now_(), true);
+      pan_point_ = point;
+      return;
     }
     if (touch_mode_ == touch_mode_e::dragging) {
       if (index == 0) {
@@ -850,9 +865,20 @@ namespace platf::macos_input {
       switch (touch_mode_) {
         using enum touch_mode_e;
         case pressing:
-          if (!cancelled) {
+          if (!cancelled && !caught_scroll_) {
             press(kCGMouseButtonLeft, start);
             release(kCGMouseButtonLeft, start);
+          }
+          touch_mode_ = done;
+          break;
+        case panning:
+          scroll_.finish(now_(), !cancelled);
+          touch_mode_ = done;
+          break;
+        case held:
+          if (!cancelled) {
+            press(kCGMouseButtonRight, start);
+            release(kCGMouseButtonRight, start);
           }
           touch_mode_ = done;
           break;
@@ -948,9 +974,7 @@ namespace platf::macos_input {
     const auto now = now_();
     scroll_.tick(now);
     if (touch_mode_ == touch_mode_e::pressing && now - touch_time_ >= long_press_time) {
-      touch_mode_ = touch_mode_e::done;
-      press(kCGMouseButtonRight, contacts_.front().start);
-      release(kCGMouseButtonRight, contacts_.front().start);
+      touch_mode_ = touch_mode_e::held;
     }
   }
 
