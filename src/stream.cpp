@@ -35,6 +35,7 @@
 #include "logging.h"
 #include "network.h"
 #include "platform/common.h"
+#include "platform/native_input.h"
 #include "process.h"
 #include "stream.h"
 #include "sync.h"
@@ -585,6 +586,7 @@ namespace stream {
     adaptive_display::token desktop;  ///< Ownership of the managed virtual desktop, if any.
     std::string client_cert;  ///< PEM certificate for the paired client owning the stream.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
+    bool trackpad_scrolling = false;  ///< Whether scroll packets of this client come from a simulated Mac trackpad.
 
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
     safe::signal_t controlEnd;  ///< Signal raised when the control channel exits.
@@ -2673,7 +2675,7 @@ namespace stream {
       }
 
       const auto addr = boost::asio::ip::make_address(addr_string);
-      session.input = input::alloc(session.mail, session.input_session_id);
+      session.input = input::alloc(session.mail, session.input_session_id, session.trackpad_scrolling);
       session.control.expected_peer_address = addr_string;
       BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
 
@@ -2730,6 +2732,7 @@ namespace stream {
       session->desktop = launch_session.desktop;
       session->client_cert = launch_session.client_cert;
       session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
+      session->trackpad_scrolling = client_ext::is_voidlink(launch_session.requested_client_name) && platf::native_input_support().trackpad_gestures;
 
       session->config = config;
 

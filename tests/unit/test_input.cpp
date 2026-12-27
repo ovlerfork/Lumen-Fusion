@@ -27,6 +27,7 @@ extern "C" {
 
 // local includes
 #include "src/config.h"
+#include "src/extended_input_packets.h"
 #include "src/input.h"
 #include "src/platform/virtualhid_input.h"
 #include "src/utility.h"
@@ -235,6 +236,10 @@ TEST(InputPacketValidationTest, EnforcesEveryFixedPacketSize) {
     input_packet_spec_t {MULTI_CONTROLLER_MAGIC_GEN5, sizeof(NV_MULTI_CONTROLLER_PACKET)},
     input_packet_spec_t {SS_TOUCH_MAGIC, sizeof(SS_TOUCH_PACKET)},
     input_packet_spec_t {SS_PEN_MAGIC, sizeof(SS_PEN_PACKET)},
+    input_packet_spec_t {input::ext::PEN_BARREL_ROLL_MAGIC, sizeof(input::ext::pen_barrel_roll_packet_t)},
+    input_packet_spec_t {input::ext::MAGNIFY_MAGIC, sizeof(input::ext::trackpad_gesture_packet_t)},
+    input_packet_spec_t {input::ext::ROTATE_MAGIC, sizeof(input::ext::trackpad_gesture_packet_t)},
+    input_packet_spec_t {input::ext::PENCIL_GESTURE_MAGIC, sizeof(input::ext::pencil_gesture_packet_t)},
     input_packet_spec_t {SS_CONTROLLER_ARRIVAL_MAGIC, sizeof(SS_CONTROLLER_ARRIVAL_PACKET)},
     input_packet_spec_t {SS_CONTROLLER_TOUCH_MAGIC, sizeof(SS_CONTROLLER_TOUCH_PACKET)},
     input_packet_spec_t {SS_CONTROLLER_MOTION_MAGIC, sizeof(SS_CONTROLLER_MOTION_PACKET)},

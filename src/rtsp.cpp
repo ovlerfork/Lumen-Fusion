@@ -979,8 +979,9 @@ namespace rtsp_stream {
     std::stringstream ss;
 
     // Tell the client about our supported features
-    ss << "a=x-ss-general.featureFlags:" << client_ext::feature_flags(platf::get_capabilities(), session.requested_client_name) << std::endl;
-    for (const auto &attribute : client_ext::describe_attributes(session.requested_client_name)) {
+    const auto native_input = platf::native_input_support();
+    ss << "a=x-ss-general.featureFlags:" << client_ext::feature_flags(platf::get_capabilities(), session.requested_client_name, native_input) << std::endl;
+    for (const auto &attribute : client_ext::describe_attributes(session.requested_client_name, native_input)) {
       ss << attribute << std::endl;
     }
 

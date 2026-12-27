@@ -550,6 +550,7 @@ namespace platf {
     float pressureOrDistance;  ///< Distance for hover and pressure for contact.
     float contactAreaMajor;  ///< Major axis of the reported contact area.
     float contactAreaMinor;  ///< Minor axis of the reported contact area.
+    std::uint16_t barrelRoll = 0xFFFF;  ///< Degrees (0..359), or 0xFFFF when unknown.
   };
 
   /**

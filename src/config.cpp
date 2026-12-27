@@ -878,6 +878,13 @@ namespace config {
     true,  // always send scancodes
     true,  // high resolution scrolling
     true,  // native pen/touch support
+
+    true,  // trackpad gestures
+    true,  // trackpad momentum
+    100,  // trackpad scroll scale
+    true,  // touch contacts control the mouse
+    "cmd+z"s,  // Apple Pencil double tap
+    "right_click"s,  // Apple Pencil squeeze
   };
 
   /**
@@ -2043,6 +2050,12 @@ namespace config {
     string_restricted_f(vars, "clipboard_direction", clipboard.direction, {"both"sv, "to_host"sv, "to_client"sv});
     bool_f(vars, "clipboard_files", clipboard.files);
     int_between_f(vars, "clipboard_files_limit", clipboard.files_limit, {1, 65536});
+    bool_f(vars, "trackpad_gestures", input.trackpad_gestures);
+    bool_f(vars, "trackpad_momentum", input.trackpad_momentum);
+    int_between_f(vars, "trackpad_scroll_scale", input.trackpad_scroll_scale, {10, 500});
+    bool_f(vars, "touch_to_mouse", input.touch_to_mouse);
+    string_f(vars, "pencil_double_tap", input.pencil_double_tap);
+    string_f(vars, "pencil_squeeze", input.pencil_squeeze);
 
     // Both flags can affect which release gets installed. Keep legacy numeric shorthand out of update decisions.
     const auto update_flag = [](std::string &value) {
