@@ -2304,6 +2304,35 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### usb_streaming
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Offer this host to the VoidLink app on iPads and iPhones that are connected by USB cable. The host then
+            appears behind the USB button in VoidLink and the whole session, including pairing, uses the cable.
+            @note{This option applies to macOS only.}
+            @note{Pairing, client certificates and encryption settings apply as they do for the local network. USB
+            connections reach the host from its loopback address, so `lan_encryption_mode` decides about encryption.}
+            @warning{While enabled, this computer's name is sent to VoidLink on every connected device, and the app
+            can reach the pairing and streaming ports even if a firewall blocks them on the network.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            usb_streaming = enabled
+            @endcode</td>
+    </tr>
+</table>
+
 ## Config Files
 
 ### file_apps

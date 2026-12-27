@@ -260,6 +260,21 @@ TEST_F(ConfigPersistenceTest, ParsesDscpTaggingOption) {
 }
 
 /**
+ * @brief Verify USB streaming is off by default and parses enabled and disabled values.
+ */
+TEST_F(ConfigPersistenceTest, ParsesUsbStreamingOption) {
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+
+  EXPECT_FALSE(config::stream.usb_streaming);
+  config::apply_config_for_test("usb_streaming = enabled\n");
+  EXPECT_TRUE(config::stream.usb_streaming);
+  config::apply_config_for_test("usb_streaming = disabled\n");
+  EXPECT_FALSE(config::stream.usb_streaming);
+}
+
+/**
  * @brief Verify mixed-case boolean values update configuration correctly.
  */
 TEST_F(ConfigPersistenceTest, ParsesBooleanOptionsCaseInsensitively) {
