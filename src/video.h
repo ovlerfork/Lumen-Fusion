@@ -63,6 +63,14 @@ namespace video {
   };
 
   /**
+   * @brief Apply the configured bitrate ceiling.
+   *
+   * @param bitrate_kbps Requested video bitrate in kilobits per second.
+   * @return Bitrate the encoder may use.
+   */
+  int limit_bitrate(int bitrate_kbps);
+
+  /**
    * @brief Describe the streamed display, desktop bounds, and client letterboxing for absolute input.
    *
    * @param display Capture display supplying native output identity and geometry.
@@ -551,7 +559,40 @@ namespace video {
      * @param last_frame Last frame.
      */
     virtual void invalidate_ref_frames(int64_t first_frame, int64_t last_frame) = 0;
+
+    /**
+     * @brief Change the target bitrate of the running encoder.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when the encoder kept its previous bitrate, for example because it can't change it.
+     */
+    virtual bool set_bitrate([[maybe_unused]] int bitrate_kbps) {
+      return false;
+    }
   };
+
+  /**
+   * @brief Change the target bitrate of an open FFmpeg encoder.
+   *
+   * FFmpeg only passes a changed bitrate on for some encoders. This supports libx264, the software
+   * H.264 encoder. The others, including FFmpeg's VideoToolbox encoders, read it once when they open.
+   *
+   * @param ctx Open codec context.
+   * @param bitrate_kbps Target bitrate in kilobits per second.
+   * @return False when the encoder can't change its bitrate.
+   */
+  bool set_avcodec_bitrate(AVCodecContext &ctx, int bitrate_kbps);
+
+  /**
+   * @brief Apply a pending bitrate request to an encoder.
+   *
+   * The new value is also stored in the configuration, so an encoder that is rebuilt later uses it.
+   *
+   * @param session Running encoder.
+   * @param config Stream configuration the encoder was created from.
+   * @param events Bitrate requests of this stream, in kilobits per second.
+   */
+  void apply_bitrate_request(encode_session_t &session, config_t &config, const safe::mail_raw_t::event_t<int> &events);
 
   // encoders
   extern encoder_t software;

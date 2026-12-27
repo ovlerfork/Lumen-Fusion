@@ -13,9 +13,12 @@
   #include <chrono>
   #include <condition_variable>
   #include <cstdint>
+  #include <format>
   #include <memory>
   #include <mutex>
   #include <optional>
+  #include <random>
+  #include <string>
   #include <thread>
   #include <type_traits>
   #include <vector>
@@ -1199,6 +1202,80 @@ TEST_P(VTEncodeDeviceTest, RejectsFramesOfTheWrongSize) {
   auto image = make_nv12_image(width * 2, height, 64);
   EXPECT_FALSE(submit(*image, 1, true));
   EXPECT_EQ(collector.count(), 0u);
+}
+
+TEST_P(VTEncodeDeviceTest, OutputFollowsABitrateChangeWithinTwoSeconds) {
+  constexpr int fps = 60;
+  constexpr int high_kbps = 6000;  // The bitrate the fixture starts with
+  constexpr int low_kbps = 1500;
+
+  // Detailed frames, so that the encoder always has a use for the bits it may spend.
+  std::mt19937 random {1};
+  std::vector<std::shared_ptr<platf::av_img_t>> images;
+  for (int i = 0; i < 12; ++i) {
+    images.push_back(make_nv12_image(width, height, 128));
+    auto *buffer = images.back()->pixel_buffer->buf;
+    CVPixelBufferLockBaseAddress(buffer, 0);
+    auto *luma = static_cast<uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(buffer, 0));
+    const auto stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0);
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        luma[y * stride + x] = static_cast<uint8_t>(64 + (x + y + i * 8) % 96 + random() % 48);
+      }
+    }
+    CVPixelBufferUnlockBaseAddress(buffer, 0);
+  }
+
+  uint64_t frame_index = 0;
+  const auto encode_seconds = [&](int seconds) {
+    for (int i = 0; i < seconds * fps; ++i) {
+      ++frame_index;
+      if (!submit(*images[frame_index % images.size()], frame_index)) {
+        return false;
+      }
+    }
+    return collector.wait_for(frame_index);
+  };
+  // Bitrate of one second of the stream, which starts at zero.
+  const auto measure_kbps = [&](int second) {
+    std::lock_guard lg {collector.mutex};
+    size_t bytes = 0;
+    for (int i = second * fps; i < (second + 1) * fps; ++i) {
+      bytes += collector.frames.at(i).data.size();
+    }
+    return static_cast<double>(bytes) * 8 / 1000;
+  };
+
+  ASSERT_TRUE(encode_seconds(4));
+  ASSERT_TRUE(device->set_bitrate(low_kbps));
+  ASSERT_TRUE(encode_seconds(4));
+  ASSERT_TRUE(device->set_bitrate(high_kbps));
+  ASSERT_TRUE(encode_seconds(4));
+
+  std::string measured;
+  for (int second = 0; second < 12; ++second) {
+    measured += std::format("{:.0f} ", measure_kbps(second));
+  }
+  SCOPED_TRACE("Kbps per second of stream: " + measured);
+  RecordProperty("kbps_per_second_of_stream", measured);
+
+  // The second after a change is a transition; from the next one on the output has to follow.
+  for (const auto &[second, target] : {std::pair {2, high_kbps}, {3, high_kbps}, {5, low_kbps}, {6, low_kbps}, {7, low_kbps}, {9, high_kbps}, {10, high_kbps}, {11, high_kbps}}) {
+    EXPECT_NEAR(measure_kbps(second), target, target * 0.35) << "second " << second;
+  }
+
+  // The session was never replaced, so only its first frame is an IDR frame.
+  std::lock_guard lg {collector.mutex};
+  EXPECT_EQ(std::ranges::count_if(collector.frames, &platf::vt_encoded_frame::idr), 1);
+}
+
+TEST_P(VTEncodeDeviceTest, RefusesABitrateWithoutASession) {
+  auto unopened = platf::vt::make_encode_device(platf::pix_fmt_e::nv12, [](int, int) {
+  },
+                                                [](int) {
+                                                });
+  ASSERT_TRUE(unopened);
+  EXPECT_FALSE(unopened->set_bitrate(1000));
 }
 
 TEST_P(VTEncodeDeviceTest, RefusesToSubmitWithoutAnImage) {

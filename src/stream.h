@@ -41,6 +41,19 @@ namespace stream {
     std::optional<int> gcmap;  ///< Optional game-controller mapping override from the launch request.
   };
 
+  /**
+   * @brief Derive the video bitrate from the total bitrate the user chose on the client.
+   *
+   * Leaves room for error correction, audio and packet overhead, so that the whole stream stays
+   * within the chosen bitrate.
+   *
+   * @param total_kbps Total stream bitrate in kilobits per second.
+   * @param audio Audio configuration of the stream.
+   * @param fec_percentage Configured error correction share.
+   * @return Video bitrate in kilobits per second.
+   */
+  int video_bitrate(std::int64_t total_kbps, const audio::config_t &audio, int fec_percentage);
+
   namespace session {
     /**
      * @brief Enumerates supported state options.
@@ -94,5 +107,15 @@ namespace stream {
      * @return PEM certificate associated with the session's client.
      */
     const std::string &client_cert(session_t &session);
+    /**
+     * @brief Change the video bitrate of the streams that belong to a client.
+     *
+     * Returns at once; the encode thread applies the change.
+     *
+     * @param cert PEM certificate that authenticated the request.
+     * @param total_kbps Total stream bitrate in kilobits per second, as chosen on the client.
+     * @return False when the client has no running stream.
+     */
+    bool request_bitrate(std::string_view cert, int total_kbps);
   }  // namespace session
 }  // namespace stream

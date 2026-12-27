@@ -770,6 +770,17 @@ namespace platf {
      * @return False when this or an earlier frame failed to encode.
      */
     virtual bool encode_frame(uint64_t frame_index, bool force_idr, vt_frame_sink_t sink) = 0;
+
+    /**
+     * @brief Change the target bitrate of the running encoder.
+     *
+     * Applies to the frames submitted after the call. No IDR frame is needed. Call it from the
+     * thread that submits frames.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when there is no session or it kept its previous bitrate.
+     */
+    virtual bool set_bitrate(int bitrate_kbps) = 0;
   };
 
   /**

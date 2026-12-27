@@ -535,6 +535,16 @@ namespace video {
       request_idr_frame();
     }
 
+    /**
+     * @brief Change the target bitrate if the FFmpeg encoder supports it.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when the encoder kept its previous bitrate.
+     */
+    bool set_bitrate(int bitrate_kbps) override {
+      return avcodec_ctx && set_avcodec_bitrate(*avcodec_ctx, bitrate_kbps);
+    }
+
     avcodec_ctx_t avcodec_ctx;  ///< FFmpeg codec context owned by the encode session.
     std::unique_ptr<platf::avcodec_encode_device_t> device;  ///< Platform device used by the FFmpeg hardware encoder.
 
@@ -696,6 +706,16 @@ namespace video {
       return submitted;
     }
 
+    /**
+     * @brief Change the target bitrate of the VideoToolbox session.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when the session kept its previous bitrate.
+     */
+    bool set_bitrate(int bitrate_kbps) override {
+      return device && device->set_bitrate(bitrate_kbps);
+    }
+
   private:
     std::unique_ptr<platf::vt_encode_device_t> device;
     bool force_idr = false;
@@ -709,6 +729,7 @@ namespace video {
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
     safe::mail_raw_t::queue_t<packet_t> packets;  ///< Queue receiving encoded video packets for the stream sender.
     safe::mail_raw_t::event_t<bool> idr_events;  ///< Event raised when an IDR frame is requested.
+    safe::mail_raw_t::event_t<int> bitrate_events;  ///< Event carrying a bitrate requested during the stream.
     safe::mail_raw_t::event_t<hdr_info_t> hdr_events;  ///< Event carrying updated HDR metadata.
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_events;  ///< Event carrying updated touch viewport metadata.
 
@@ -2520,7 +2541,7 @@ namespace video {
         }
       }
 
-      auto bitrate = ((config::video.max_bitrate > 0) ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate) * 1000;
+      auto bitrate = limit_bitrate(config.bitrate) * 1000;
       BOOST_LOG(info) << "Streaming bitrate is " << bitrate;
       ctx->rc_max_rate = bitrate;
       ctx->bit_rate = bitrate;
@@ -2732,7 +2753,7 @@ namespace video {
    * @param frame_nr Frame counter updated as frames are encoded.
    * @param mail Session mail bus.
    * @param images Captured image event source.
-   * @param config Video configuration.
+   * @param config Video configuration, updated when the client changes the bitrate.
    * @param disp Display being encoded.
    * @param encode_device Platform encode device.
    * @param reinit_event Signal raised while the encoder/display is reinitializing.
@@ -2743,7 +2764,7 @@ namespace video {
     int &frame_nr,  // Store progress of the frame number
     safe::mail_t mail,
     img_event_t images,
-    config_t config,
+    config_t &config,
     std::shared_ptr<platf::display_t> disp,
     std::unique_ptr<platf::encode_device_t> encode_device,
     safe::signal_t &reinit_event,
@@ -2780,6 +2801,7 @@ namespace video {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     auto packets = mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
+    auto bitrate_events = mail->event<int>(mail::bitrate);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
 
     {
@@ -2810,6 +2832,8 @@ namespace video {
       if (requested_idr_frame) {
         session->request_idr_frame();
       }
+
+      apply_bitrate_request(*session, config, bitrate_events);
 
       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
 
@@ -2850,6 +2874,46 @@ namespace video {
       // While streaming check to see if the mouse is present and enable Mouse Keys to force the cursor to appear
       // This is useful for KVM switch scenarios where mouse may disappear during streaming
       platf::enable_mouse_keys();
+    }
+  }
+
+  int limit_bitrate(int bitrate_kbps) {
+    return config::video.max_bitrate > 0 ? std::min(bitrate_kbps, config::video.max_bitrate) : bitrate_kbps;
+  }
+
+  bool set_avcodec_bitrate(AVCodecContext &ctx, int bitrate_kbps) {
+    if (!ctx.codec || ctx.codec->name != "libx264"sv || bitrate_kbps <= 0 || ctx.rc_max_rate <= 0) {
+      return false;
+    }
+
+    // Keep the relations between the values that were chosen when the encoder was opened.
+    const auto previous = ctx.rc_max_rate;
+    const auto target = static_cast<std::int64_t>(bitrate_kbps) * 1000;
+    ctx.bit_rate = target - (previous - ctx.bit_rate);
+    ctx.rc_max_rate = target;
+    if (ctx.rc_min_rate > 0) {
+      ctx.rc_min_rate = target;
+    }
+    ctx.rc_buffer_size = static_cast<int>(ctx.rc_buffer_size * target / previous);
+    return true;
+  }
+
+  void apply_bitrate_request(encode_session_t &session, config_t &config, const safe::mail_raw_t::event_t<int> &events) {
+    const auto request = events->try_pop();
+    if (!request || *request <= 0 || *request == config.bitrate) {
+      return;
+    }
+
+    const auto previous = limit_bitrate(config.bitrate);
+    const auto target = limit_bitrate(*request);
+    config.bitrate = *request;
+    if (target == previous) {
+      return;
+    }
+    if (session.set_bitrate(target)) {
+      BOOST_LOG(info) << "Video bitrate changed from "sv << previous << " to "sv << target << " Kbps"sv;
+    } else {
+      BOOST_LOG(warning) << "The encoder can't change its bitrate while streaming; "sv << target << " Kbps will apply when it restarts"sv;
     }
   }
 
@@ -3114,6 +3178,8 @@ namespace video {
             ctx->idr_events->pop();
           }
 
+          apply_bitrate_request(*pos->session, ctx->config, ctx->bitrate_events);
+
           if (frame_captured && pos->session->convert(*captured_image)) {
             BOOST_LOG(error) << "Could not convert image"sv;
             ctx->shutdown_event->raise(true);
@@ -3325,6 +3391,7 @@ namespace video {
         mail->event<bool>(mail::shutdown),
         mail::man->queue<packet_t>(mail::video_packets),
         std::move(idr_events),
+        mail->event<int>(mail::bitrate),
         mail->event<hdr_info_t>(mail::hdr),
         mail->event<input::touch_port_t>(mail::touch_port),
         config,

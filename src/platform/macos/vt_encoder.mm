@@ -479,14 +479,11 @@ namespace {
     ) {
       width = config.width;
       height = config.height;
+      framerate = config.framerate;
+      this->codec = codec;
 
-#if defined(__arm64__) || defined(__aarch64__)
-      constexpr bool arm64 = true;
-#else
-      constexpr bool arm64 = false;
-#endif
       const bool try_low_latency = platf::vt::try_low_latency(codec, arm64);
-      bool low_latency = try_low_latency && create_session(codec, config, true);
+      low_latency = try_low_latency && create_session(codec, config, true);
       if (!low_latency && !create_session(codec, config, false)) {
         BOOST_LOG(error) << "VideoToolbox could not create a compression session"sv;
         return false;
@@ -522,13 +519,13 @@ namespace {
       }
 
       // Honor the host-side bitrate ceiling, matching the avcodec path
-      const int bitrate_kbps = config::video.max_bitrate > 0 ? std::min(config.bitrate, config::video.max_bitrate) : config.bitrate;
-      const auto rate = platf::vt::rate_control(codec, arm64, low_latency, config.width, config.height, config.framerate, bitrate_kbps);
+      const auto rate = platf::vt::rate_control(codec, arm64, low_latency, config.width, config.height, config.framerate, video::limit_bitrate(config.bitrate));
       timescale = rate.timescale;
       tracker = std::make_unique<platf::vt::frame_tracker_t>(rate.max_frames_in_flight);
       if (timescale != config.framerate) {
         BOOST_LOG(info) << "VideoToolbox session timeline runs at "sv << timescale << " fps for a "sv << config.framerate << " fps stream"sv;
       }
+      average_bit_rate = rate.average_bit_rate;
       set_int64_property(kVTCompressionPropertyKey_AverageBitRate, rate.average_bit_rate, "AverageBitRate"sv);
       // No DataRateLimits under low-latency rate control: with a hard byte window it drops frames
       // that would exceed it (e.g. full-screen changes at 4K120). Without it, AverageBitRate still
@@ -548,6 +545,35 @@ namespace {
       if (prepare_status != noErr) {
         BOOST_LOG(warning) << "VTCompressionSessionPrepareToEncodeFrames failed: "sv << prepare_status;
       }
+      return true;
+    }
+
+    /**
+     * @brief Change the target bitrate of the running session.
+     *
+     * Only the values derived from the bitrate change; the session keeps its timeline and frame rate.
+     *
+     * @param bitrate_kbps Target bitrate in kilobits per second.
+     * @return False when the session kept its previous bitrate.
+     */
+    bool set_bitrate(int bitrate_kbps) {
+      if (!session) {
+        return false;
+      }
+
+      const auto rate = platf::vt::rate_control(codec, arm64, low_latency, width, height, framerate, bitrate_kbps);
+      if (rate.average_bit_rate == average_bit_rate) {
+        return true;
+      }
+      if (!set_int64_property(kVTCompressionPropertyKey_AverageBitRate, rate.average_bit_rate, "AverageBitRate"sv)) {
+        return false;
+      }
+      if (rate.data_rate_limit > 0 && !set_data_rate_limit(rate.data_rate_limit)) {
+        // The previous limit is still in force, so go back to the average that it belongs to.
+        set_int64_property(kVTCompressionPropertyKey_AverageBitRate, average_bit_rate, "AverageBitRate"sv);
+        return false;
+      }
+      average_bit_rate = rate.average_bit_rate;
       return true;
     }
 
@@ -698,17 +724,19 @@ namespace {
      * @brief Limit the encoded data to a number of bytes per second.
      *
      * @param bytes_per_second Maximum encoded bytes in any one-second window.
+     * @return True when the session accepted the limit.
      */
-    void set_data_rate_limit(std::int64_t bytes_per_second) {
+    bool set_data_rate_limit(std::int64_t bytes_per_second) {
       constexpr std::int64_t one_second = 1;
       CFNumberRef bytes = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &bytes_per_second);
       CFNumberRef seconds = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &one_second);
       const void *values[] = {bytes, seconds};
       CFArrayRef limits = CFArrayCreate(kCFAllocatorDefault, values, 2, &kCFTypeArrayCallBacks);
-      set_property(kVTCompressionPropertyKey_DataRateLimits, limits, "DataRateLimits"sv);
+      const auto ok = set_property(kVTCompressionPropertyKey_DataRateLimits, limits, "DataRateLimits"sv);
       CFRelease(limits);
       CFRelease(seconds);
       CFRelease(bytes);
+      return ok;
     }
 
     bool set_property(CFStringRef key, CFTypeRef value, std::string_view name) {
@@ -762,9 +790,19 @@ namespace {
       }
     }
 
+#if defined(__arm64__) || defined(__aarch64__)
+    static constexpr bool arm64 = true;  ///< Whether the host is Apple silicon.
+#else
+    static constexpr bool arm64 = false;  ///< Whether the host is Apple silicon.
+#endif
+
     VTCompressionSessionRef session = nullptr;
+    CMVideoCodecType codec = 0;  ///< Codec the session encodes.
+    bool low_latency = false;  ///< Whether the session uses low-latency rate control.
     int width = 0;
     int height = 0;
+    int framerate = 0;  ///< Negotiated stream frame rate.
+    std::int64_t average_bit_rate = 0;  ///< `AverageBitRate` last given to the session.
     int timescale = 60;  ///< Session frames per second; frame indices are stamped on this timeline.
     platf::vt::hdr_sei_fallback_t applied_hdr_sei {};  ///< HDR10 SEI payloads accepted by the session for IDR fallback.
 
@@ -869,6 +907,10 @@ namespace {
         return false;
       }
       return session->encode(sample_buffer, pixel_buffer, converted_pixel_buffer, frame_index, force_idr, std::move(sink));
+    }
+
+    bool set_bitrate(int bitrate_kbps) override {
+      return session && session->set_bitrate(bitrate_kbps);
     }
 
   private:
