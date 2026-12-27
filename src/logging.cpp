@@ -272,6 +272,9 @@ namespace logging {
       << std::endl
       << "    --help                    | print help"sv << std::endl
       << "    --creds username password | set user credentials for the Web manager"sv << std::endl
+#ifdef __APPLE__
+      << "    --login-item action       | launch at login: status, enable or disable"sv << std::endl
+#endif
       << "    --version                 | print the version of sunshine"sv << std::endl
       << std::endl
       << "    flags"sv << std::endl

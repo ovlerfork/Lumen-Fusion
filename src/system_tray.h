@@ -78,6 +78,20 @@ namespace system_tray {
    */
   void tray_reset_display_device_config_cb([[maybe_unused]] struct tray_menu *item);
 
+#ifdef __APPLE__
+  /**
+   * @brief Callback for opening the Launch at Login panel from the system tray.
+   * @param item The tray menu item.
+   */
+  void tray_login_item_cb([[maybe_unused]] struct tray_menu *item);
+
+  /**
+   * @brief Callback for showing the virtual desktop state from the system tray.
+   * @param item The tray menu item.
+   */
+  void tray_virtual_desktop_cb([[maybe_unused]] struct tray_menu *item);
+#endif
+
   /**
    * @brief Callback for restarting Sunshine from the system tray.
    * @param item The tray menu item.

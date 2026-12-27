@@ -40,6 +40,7 @@
 #include "globals.h"
 #include "httpcommon.h"
 #include "logging.h"
+#include "login_item.h"
 #include "main.h"
 #include "nvhttp.h"
 #include "platform/permissions.h"
@@ -105,6 +106,11 @@ std::map<std::string_view, std::function<int(const char *name, int argc, char **
   {"version"sv, [](const char *, int, char **) {
      return args::version();
    }},
+#ifdef __APPLE__
+  {"login-item"sv, [](const char *name, int argc, char **argv) {
+     return login_item::command(name, argc, argv);
+   }},
+#endif
 #ifdef _WIN32
   {"restore-nvprefs-undo"sv, [](const char *, int, char **) {
      return args::restore_nvprefs_undo();
