@@ -349,46 +349,6 @@ watch(
               default="true"
     ></Checkbox>
 
-    <!-- Clipboard synchronization -->
-    <template v-if="platform === 'macos'">
-      <hr>
-      <Checkbox class="mb-3"
-                id="clipboard_sync"
-                locale-prefix="config"
-                v-model="config.clipboard_sync"
-                default="true"
-      ></Checkbox>
-
-      <template v-if="config.clipboard_sync === 'enabled'">
-        <!-- Clipboard direction -->
-        <div class="mb-3">
-          <label for="clipboard_direction" class="form-label">{{ $t('config.clipboard_direction') }}</label>
-          <select id="clipboard_direction" class="form-select" v-model="config.clipboard_direction">
-            <option value="both">{{ $t('config.clipboard_direction_both') }}</option>
-            <option value="to_host">{{ $t('config.clipboard_direction_to_host') }}</option>
-            <option value="to_client">{{ $t('config.clipboard_direction_to_client') }}</option>
-          </select>
-          <div class="form-text">{{ $t('config.clipboard_direction_desc') }}</div>
-        </div>
-
-        <!-- Clipboard files -->
-        <Checkbox class="mb-3"
-                  id="clipboard_files"
-                  locale-prefix="config"
-                  v-model="config.clipboard_files"
-                  default="false"
-        ></Checkbox>
-
-        <!-- Size limit for received files -->
-        <div class="mb-3" v-if="config.clipboard_files === 'enabled' && config.clipboard_direction !== 'to_client'">
-          <label for="clipboard_files_limit" class="form-label">{{ $t('config.clipboard_files_limit') }}</label>
-          <input type="number" min="1" max="65536" class="form-control" id="clipboard_files_limit" placeholder="1024"
-                 v-model="config.clipboard_files_limit" />
-          <div class="form-text">{{ $t('config.clipboard_files_limit_desc') }}</div>
-        </div>
-      </template>
-    </template>
-
     <!-- Pen, touch and trackpad input built from macOS events -->
     <template v-if="platform === 'macos' && config.mouse === 'enabled'">
       <template v-if="config.native_pen_touch === 'enabled'">
@@ -437,6 +397,46 @@ watch(
             <span class="input-group-text">%</span>
           </div>
           <div class="form-text">{{ $t('config.trackpad_scroll_scale_desc') }}</div>
+        </div>
+      </template>
+    </template>
+
+    <!-- Clipboard synchronization -->
+    <template v-if="platform === 'macos'">
+      <hr>
+      <Checkbox class="mb-3"
+                id="clipboard_sync"
+                locale-prefix="config"
+                v-model="config.clipboard_sync"
+                default="true"
+      ></Checkbox>
+
+      <template v-if="config.clipboard_sync === 'enabled'">
+        <!-- Clipboard direction -->
+        <div class="mb-3">
+          <label for="clipboard_direction" class="form-label">{{ $t('config.clipboard_direction') }}</label>
+          <select id="clipboard_direction" class="form-select" v-model="config.clipboard_direction">
+            <option value="both">{{ $t('config.clipboard_direction_both') }}</option>
+            <option value="to_host">{{ $t('config.clipboard_direction_to_host') }}</option>
+            <option value="to_client">{{ $t('config.clipboard_direction_to_client') }}</option>
+          </select>
+          <div class="form-text">{{ $t('config.clipboard_direction_desc') }}</div>
+        </div>
+
+        <!-- Clipboard files -->
+        <Checkbox class="mb-3"
+                  id="clipboard_files"
+                  locale-prefix="config"
+                  v-model="config.clipboard_files"
+                  default="false"
+        ></Checkbox>
+
+        <!-- Size limit for received files -->
+        <div class="mb-3" v-if="config.clipboard_files === 'enabled' && config.clipboard_direction !== 'to_client'">
+          <label for="clipboard_files_limit" class="form-label">{{ $t('config.clipboard_files_limit') }}</label>
+          <input type="number" min="1" max="65536" class="form-control" id="clipboard_files_limit" placeholder="1024"
+                 v-model="config.clipboard_files_limit" />
+          <div class="form-text">{{ $t('config.clipboard_files_limit_desc') }}</div>
         </div>
       </template>
     </template>

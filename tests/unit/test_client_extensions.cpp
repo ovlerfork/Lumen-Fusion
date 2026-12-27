@@ -49,7 +49,10 @@ TEST(ClientExtensionsTest, ParsesOnlyCompleteBitratesInRange) {
 
 TEST(ClientExtensionsTest, AdvertisesNativeInputToVoidLinkOnly) {
   const platf::native_input_support_t support {.pen_touch = true, .trackpad_gestures = true, .pencil_gestures = true};
+  const auto original_clipboard = config::clipboard.enabled;
+  config::clipboard.enabled = false;
   EXPECT_EQ(client_ext::feature_flags(0, "VoidLink", support), 0x01U);
+  config::clipboard.enabled = original_clipboard;
   EXPECT_EQ(client_ext::feature_flags(0, "Moonlight", support), 0x04U);
 
   const std::vector<std::string_view> expected {
