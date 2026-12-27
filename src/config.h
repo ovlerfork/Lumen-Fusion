@@ -328,6 +328,16 @@ namespace config {
     bool native_pen_touch;  ///< Enable native pen and touch injection.
   };
 
+  /**
+   * @brief Clipboard synchronization settings loaded from configuration.
+   */
+  struct clipboard_t {
+    bool enabled;  ///< Synchronize clipboard text and images with clients that support it.
+    std::string direction;  ///< Allowed direction: both, to_host or to_client.
+    bool files;  ///< Transfer copied files as well.
+    int files_limit;  ///< Largest set of files accepted from a client in MiB.
+  };
+
   namespace flag {
     /**
      * @brief Enumerates supported flag options.
@@ -458,6 +468,7 @@ namespace config {
   extern stream_t stream;
   extern nvhttp_t nvhttp;
   extern input_t input;
+  extern clipboard_t clipboard;
   extern sunshine_t sunshine;
 
 #ifdef SUNSHINE_TESTS

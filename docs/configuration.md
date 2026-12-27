@@ -1034,6 +1034,122 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     </tr>
 </table>
 
+### clipboard_sync
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            When enabled, copied text and images are synchronized with VoidLink while it is streaming.
+            <br>
+            Content that password managers mark as private is never sent, and neither is anything that was copied before
+            the stream started.
+            @note{This option only applies to macOS hosts. Other Moonlight clients are not affected.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            clipboard_sync = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### clipboard_direction
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The clipboard changes that are transferred.
+            @note{This option only applies to macOS hosts.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            both
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            clipboard_direction = to_client
+            @endcode</td>
+    </tr>
+    <tr>
+        <td rowspan="3">Choices</td>
+        <td>both</td>
+        <td>Transfer clipboard changes in both directions</td>
+    </tr>
+    <tr>
+        <td>to_host</td>
+        <td>Only accept clipboard changes from the client</td>
+    </tr>
+    <tr>
+        <td>to_client</td>
+        <td>Only send clipboard changes to the client</td>
+    </tr>
+</table>
+
+### clipboard_files
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            When enabled, files and folders that are copied during a stream are transferred as well.
+            <br>
+            Files from the client are downloaded to a private folder in `~/Library/Caches` as soon as the client offers
+            them, and can then be pasted in Finder. The last two transfers are kept for up to 24 hours. Receiving files on
+            the client must also be enabled in VoidLink.
+            @note{This option only applies to macOS hosts and requires [clipboard_sync](#clipboard_sync).}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            disabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            clipboard_files = enabled
+            @endcode</td>
+    </tr>
+</table>
+
+### clipboard_files_limit
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            The largest total size of files accepted from the client at once, in MiB.
+            @note{This option only applies to macOS hosts.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            1024
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            clipboard_files_limit = 4096
+            @endcode</td>
+    </tr>
+</table>
+
 ### keybindings
 
 <table>
